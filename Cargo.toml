@@ -1,0 +1,60 @@
+[package]
+name = "nieoland"
+version = "0.1.0"
+edition = "2021"
+description = "A Windows desktop island with media, translation and local productivity tools"
+license = "MIT"
+readme = "README.md"
+publish = false
+
+[features]
+# UI simulations are for development builds and must be explicitly enabled.
+dev-tools = []
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[dependencies]
+imap = "=3.0.0-alpha.15"
+imap-proto = "=0.16.7"
+native-tls = "0.2"
+mail-parser = "0.11"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "native-tls"] }
+base64 = "0.22"
+flate2 = "1"
+rusqlite = { version = "0.43", default-features = false, features = ["bundled", "serialize", "fallible_uint"] }
+sha1 = "0.10.6"
+zip = { version = "9.9", default-features = false }
+arboard = { version = "3.7", default-features = false, features = ["image-data"] }
+egui = "0.31.1"
+encoding_rs = "0.8"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
+regex = "1"
+chrono = "0.4"
+url = "2"
+memmap2 = "0.9"
+lyon_tessellation = "1"
+resvg = { version = "=0.49.0", default-features = false, features = ["raster-images"] }
+raw-window-handle = "0.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+
+# Windows-only: the Win32 capsule/tray/services stack (resident.rs, native.rs,
+# live.rs, pages.rs) and the eframe OpenGL renderer.
+[target.'cfg(windows)'.dependencies]
+windows-future = "0.2.1"
+windows-core = "0.61"
+windows058 = { package = "windows", version = "0.58", features = ["Foundation_Numerics", "System", "UI_Composition", "UI_Composition_Desktop", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_LibraryLoader", "Win32_System_WinRT", "Win32_System_WinRT_Composition", "Win32_UI_WindowsAndMessaging"] }
+eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow"] }
+sherpa-rs = { version = "=0.6.8", default-features = false, features = ["static", "download-binaries", "sys"] }
+tray-icon = { version = "0.20", default-features = false }
+windows = { version = "0.61", features = ["ApplicationModel", "Devices_Radios", "Foundation", "Foundation_Collections", "Media_Control", "Storage_Streams", "System", "UI_Notifications", "UI_Notifications_Management", "Win32_Security_Cryptography", "Win32_Devices_Display", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_Storage_Xps", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_DataExchange", "Win32_System_Ole", "Win32_System_SystemServices", "Win32_System_Memory", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Power", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging"] }
+
+[profile.release]
+strip = true
+lto = true
+opt-level = "s"
+codegen-units = 1
+# Mail workers use catch_unwind to contain protocol/parser panics.
+panic = "unwind"

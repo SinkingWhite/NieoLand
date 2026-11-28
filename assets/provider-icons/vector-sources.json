@@ -1,0 +1,89 @@
+{
+  "retrieved": "2026-11-28",
+  "files": [
+    {
+      "file": "deepseek-light.svg",
+      "source": "https://api-docs.deepseek.com/img/logo-mark-light.svg",
+      "source_sha256": "4c9f37448a6d4133476d16e7aa3db699360d16d84118317586520c5aa77b46b5",
+      "svg_sha256": "4c9f37448a6d4133476d16e7aa3db699360d16d84118317586520c5aa77b46b5",
+      "processing": "Official SVG unchanged"
+    },
+    {
+      "file": "deepseek-dark.svg",
+      "source": "https://api-docs.deepseek.com/img/logo-mark-dark.svg",
+      "source_sha256": "357e144b8f2a169a0edb8eb4ef6472c9a6d4b5b8aa945561a61b09bed133e38d",
+      "svg_sha256": "357e144b8f2a169a0edb8eb4ef6472c9a6d4b5b8aa945561a61b09bed133e38d",
+      "processing": "Official SVG unchanged"
+    },
+    {
+      "file": "claude.svg",
+      "source": "https://claude.com/icon.svg",
+      "source_sha256": "b150888bc7257af83e3b85d3c2be4294f88986026f8168f6c12fc1fde6697350",
+      "svg_sha256": "b150888bc7257af83e3b85d3c2be4294f88986026f8168f6c12fc1fde6697350",
+      "processing": "Official SVG unchanged"
+    },
+    {
+      "file": "gemini.svg",
+      "source": "https://www.gstatic.com/lamda/images/gemini_sparkle_aurora_33f86dc0c0257da337c63.svg",
+      "source_sha256": "f56df33f86dc0c0257da337c63bf7ad68c0a1b27b796ec707e147984351bccb3",
+      "svg_sha256": "f56df33f86dc0c0257da337c63bf7ad68c0a1b27b796ec707e147984351bccb3",
+      "processing": "Official SVG unchanged; vector clipping outline with embedded JPEG gradient from Google"
+    },
+    {
+      "file": "cursor-light.svg",
+      "source": "https://cursor.com/marketing-static/favicon-light.svg",
+      "source_sha256": "78f169abca311d70e18ada789ccf1a55b4ca0306822f21a9ab0c2658ed88dbe0",
+      "svg_sha256": "78f169abca311d70e18ada789ccf1a55b4ca0306822f21a9ab0c2658ed88dbe0",
+      "processing": "Official SVG unchanged"
+    },
+    {
+      "file": "cursor-dark.svg",
+      "source": "https://cursor.com/marketing-static/favicon.svg",
+      "source_sha256": "878309a7f82021e76cdf211188dd052fe6aaf2f435c24887a731d8a19582d260",
+      "svg_sha256": "878309a7f82021e76cdf211188dd052fe6aaf2f435c24887a731d8a19582d260",
+      "processing": "Official SVG unchanged"
+    },
+    {
+      "file": "kimi-light.svg",
+      "source": "https://www.kimi.com/resources/kimi-brand",
+      "source_sha256": "a543446e0c6827bae262ec45e6bbc67cc0c9e9f446ebc86be916c082459aed25",
+      "svg_sha256": "a543446e0c6827bae262ec45e6bbc67cc0c9e9f446ebc86be916c082459aed25",
+      "processing": "Official brand kit Logomark_Light.svg unchanged"
+    },
+    {
+      "file": "kimi-dark.svg",
+      "source": "https://www.kimi.com/resources/kimi-brand",
+      "source_sha256": "e47dc8cfa928317cba1ce1605545d5b92f349a465b031f956a56f2788ed17c6a",
+      "svg_sha256": "e47dc8cfa928317cba1ce1605545d5b92f349a465b031f956a56f2788ed17c6a",
+      "processing": "Official brand kit Logomark_Dark.svg unchanged"
+    },
+    {
+      "file": "glm.svg",
+      "source": "https://cdn.bigmodel.cn/static/logo/dark.svg",
+      "source_sha256": "35084f4ef96833e2c537f91c1906d0eee27c5f2c36563ba08467d91e010c3cb9",
+      "svg_sha256": "37a63c8bbdfa4192643192eebb9b6357d90445eb96b227e261f6fd0deef797bc",
+      "processing": "Viewport restricted to the official graphical mark; paths and gradients unchanged"
+    },
+    {
+      "file": "minimax.svg",
+      "source": "https://mintcdn.com/minimax-cac98058/XYzsL2L2ynonu2Q_/logo/light.svg",
+      "source_sha256": "90c43806b801dd6db9bf95613f9a5634cc83a1c7f303ea192eec37d985baa631",
+      "svg_sha256": "3518afce6391d682d29b39862ed9b2f1f92ea12588a03683798299640c6b567f",
+      "processing": "Viewport restricted to the official graphical mark; paths and gradients unchanged"
+    },
+    {
+      "file": "codex-light.svg",
+      "source": "https://openai.com/favicon.svg",
+      "source_sha256": "ed615b8fd9703863918daae6106396a42926fd167abc1bcad4aca860ff0f7ba6",
+      "svg_sha256": "e307121856cff6de0a311f66df54f9d1b367e1937d829a680bcf1c0f64c6b72d",
+      "processing": "Official OpenAI mark for Codex; resolve the official theme CSS variables to their defined light/dark values, geometry unchanged"
+    },
+    {
+      "file": "codex-dark.svg",
+      "source": "https://openai.com/favicon.svg",
+      "source_sha256": "ed615b8fd9703863918daae6106396a42926fd167abc1bcad4aca860ff0f7ba6",
+      "svg_sha256": "7a859841ceff234e8978a0d0d4bcd3297a3b11082be6d7e844e91623f4a9ed67",
+      "processing": "Official OpenAI mark for Codex; resolve the official theme CSS variables to their defined light/dark values, geometry unchanged"
+    }
+  ]
+}

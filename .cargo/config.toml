@@ -1,0 +1,3 @@
+[target.x86_64-pc-windows-msvc]
+# The Sherpa ONNX static archive references Windows event tracing and registry APIs.
+rustflags = ["-C", "target-feature=+crt-static", "-l", "advapi32"]
