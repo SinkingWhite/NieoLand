@@ -11,6 +11,7 @@ use egui::{self, pos2, vec2, Align2, Color32, FontId, RichText, Sense, Ui};
 mod licenses;
 mod nav;
 mod support;
+mod themes;
 use nav::Section;
 
 pub struct PreferencesChange {
@@ -28,15 +29,74 @@ pub(super) struct Preferences {
     license_bundle: Option<String>,
     logo: Option<egui::TextureHandle>,
     support_code: Option<egui::TextureHandle>,
-    startup: Option<bool>,
     applied: Option<serde_json::Value>,
+    position_draft: Option<f32>,
     hotkeys: Option<settings::Hotkeys>,
     pub(super) status: String,
     plan_keys: [String; 2],
     usage_key_status: String,
+    theme_editor: themes::Editor,
+    pending_section: Option<Section>,
 }
 
 impl Preferences {
+    pub(super) fn theme_window(&mut self, ctx: &egui::Context, settings: &mut Settings) -> bool {
+        self.theme_editor.window(ctx, settings)
+    }
+
+    pub(super) fn theme_live(&self) -> bool {
+        self.theme_editor.live()
+    }
+
+    pub(super) fn stop_theme_preview(&mut self) {
+        self.theme_editor.stop_preview();
+    }
+
+    pub(super) fn theme_preview(&self) -> Option<crate::theme::resolve::Resolved> {
+        self.theme_editor.live_theme()
+    }
+
+    pub(super) fn theme_assets(
+        &self,
+    ) -> Option<(&std::collections::BTreeMap<String, Vec<u8>>, u64)> {
+        self.theme_editor.live_assets()
+    }
+
+    pub(super) fn theme_pending(&self, settings: &Settings) -> bool {
+        self.theme_editor.dirty(settings)
+    }
+
+    pub(super) fn confirm_theme_leave(
+        &mut self,
+        ctx: &egui::Context,
+        settings: &mut Settings,
+    ) -> Option<bool> {
+        if !self.theme_editor.dirty(settings) {
+            return Some(true);
+        }
+        let mut result = None;
+        egui::Modal::new(egui::Id::new("theme-leave-settings")).show(ctx, |ui| {
+            ui.heading("主题修改或文件操作尚未完成");
+            ui.label("应用主题后离开，或放弃本次修改。");
+            if !self.theme_editor.status.is_empty() {
+                ui.label(&self.theme_editor.status);
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("应用并离开").clicked() && self.theme_editor.apply(settings) {
+                    result = Some(true);
+                }
+                if ui.button("放弃并离开").clicked() {
+                    self.theme_editor.discard();
+                    result = Some(true);
+                }
+                if ui.button("继续编辑").clicked() {
+                    result = Some(false);
+                }
+            });
+        });
+        result
+    }
+
     pub(super) fn open_translation(&mut self) {
         self.section = Section::Translate;
         self.expanded_pages.insert(Section::Translate);
@@ -44,6 +104,7 @@ impl Preferences {
 
     pub(super) fn show(&mut self, ui: &mut Ui, p: Palette, s: &mut Settings) -> Option<Action> {
         let mut commit = false;
+        let mut apply_theme = false;
         let mut action = None;
         let before = serde_json::to_value(&*s).ok();
         if self.applied.is_none() {
@@ -54,8 +115,19 @@ impl Preferences {
         let bounds = ui.available_rect_before_wrap();
         let sidebar = egui::Rect::from_min_size(bounds.min, vec2(164.0, bounds.height()));
         let content = egui::Rect::from_min_max(sidebar.right_top() + vec2(14.0, 0.0), bounds.max);
-        ui.painter().rect_filled(sidebar, 16.0, p.card);
-        commit |= self.sidebar(ui, sidebar, p);
+        ui.painter().rect_filled(sidebar, 16.0, p.sidebar);
+        let previous_section = self.section;
+        let navigated = self.sidebar(ui, sidebar, p);
+        if navigated
+            && previous_section == Section::Themes
+            && self.theme_editor.dirty(s)
+            && !self.theme_editor.live()
+        {
+            self.pending_section = Some(self.section);
+            self.section = previous_section;
+        } else {
+            commit |= navigated;
+        }
         ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| {
             ui.set_clip_rect(ui.clip_rect().intersect(content));
             ui.horizontal(|ui| {
@@ -69,7 +141,7 @@ impl Preferences {
                             .color(p.text),
                     );
                     ui.label(
-                        RichText::new(if self.dirty {
+                        RichText::new(if self.dirty || self.theme_editor.dirty(s) {
                             "编辑完成后应用更改"
                         } else {
                             self.section.description()
@@ -79,9 +151,15 @@ impl Preferences {
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if !matches!(self.section, Section::App | Section::Licenses | Section::Startup) {
-                        commit |= ui.add(egui::Button::new(RichText::new("应用更改").size(12.0))
+                    let show_apply = match self.section {
+                        Section::App | Section::Licenses | Section::Startup => false,
+                        Section::Themes => !self.theme_editor.live(),
+                        _ => true,
+                    };
+                    if show_apply {
+                        let clicked = ui.add(egui::Button::new(RichText::new("应用更改").size(12.0))
                             .min_size(vec2(76.0, 30.0))).clicked();
+                        if self.section == Section::Themes { apply_theme = clicked; } else { commit |= clicked; }
                     }
                 });
             });
@@ -90,6 +168,9 @@ impl Preferences {
                 .id_salt(("preferences-scroll", self.section))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    if self.section == Section::Themes {
+                        commit |= self.theme_editor.show(ui, p, s, apply_theme);
+                    }
                     if let Some(page) = self.section.page_key().filter(|key| *key != "home") {
                         card(ui, p, "页面显示", |ui| {
                             let mut visible = !s.island.hidden_pages.iter().any(|key| key == page);
@@ -106,10 +187,17 @@ impl Preferences {
                     if self.section == Section::General {
                         card(ui, p, "NieoLand", |ui| {
                             let mut capture = !s.island.exclude_from_capture;
-                            if toggle(ui, p, "参与截图", "截图、录屏中显示灵动岛", &mut capture)
+                            if toggle(ui, p, "参与截图", "关闭后，截图快捷键触发时临时隐藏约 3 秒", &mut capture)
                             {
                                 s.island.exclude_from_capture = !capture;
                                 commit = true;
+                            }
+                            if !capture {
+                                ui.label(RichText::new("兼容模式支持 Win+Shift+S、PrintScreen 和控制页截图入口；不排除录屏或其他软件主动截图。")
+                                    .size(12.).color(p.secondary));
+                                commit |= toggle(ui, p, "强制排除录屏（高级）",
+                                    "使用 Windows 显示保护，可能关闭 NVIDIA 即时回放；兼容模式请保持关闭",
+                                    &mut s.island.capture_protection);
                             }
                             commit |=
                                 choice(ui, p, "展开方式", &mut s.island.expand_mode, &settings::MODES);
@@ -153,8 +241,7 @@ impl Preferences {
                         });
                     }
                     if self.section == Section::Appearance {
-                        card(ui, p, "外观与位置", |ui| {
-                            commit |= choice(ui, p, "主题", &mut s.island.theme, &settings::THEMES);
+                        card(ui, p, "位置与显示器", |ui| {
                             ui.horizontal(|ui| {
                                 ui.label("贴边方向");
                                 ui.with_layout(
@@ -173,12 +260,17 @@ impl Preferences {
                                     },
                                 );
                             });
-                            commit |= ui
+                            // Window placement reads config every frame, so stage pointer edits.
+                            let mut position = self.position_draft.unwrap_or(s.island.pos);
+                            if ui
                                 .add(
-                                    egui::Slider::new(&mut s.island.pos, 0.0..=1.0)
+                                    egui::Slider::new(&mut position, 0.0..=1.0)
                                         .text("沿边位置"),
                                 )
-                                .changed();
+                                .changed()
+                            {
+                                self.position_draft = Some(position);
+                            }
                             commit |= text(
                                 ui,
                                 "显示器名称",
@@ -204,6 +296,13 @@ impl Preferences {
                         card(ui, p, "音乐与歌词", |ui| {
                             commit |= toggle(ui, p, "播放时自动显示音乐", "播放音乐时优先显示收起态音乐条", &mut s.media.auto_show);
                             commit |= toggle(ui, p, "同步歌词", "显示主页与收起态歌词，无歌词时显示动态音符", &mut s.media.lyrics);
+                            ui.label(RichText::new("统一读取 Windows 媒体会话；歌词源提供逐字时间时自动高亮。").size(12.).color(p.secondary));
+                            commit |= lyric_highlight_color(ui, p, &mut s.media);
+                        });
+                        card(ui, p, "原生歌词凭据（可选）", |ui| {
+                            ui.label(RichText::new("Spotify 可填写登录 Cookie；不填写时使用公共歌词源。保存后可在主页重试。").size(12.).color(p.secondary));
+                            commit |= text(ui, "Spotify Cookie", "Spotify 登录 Cookie", &mut s.media.spotify_cookie, true);
+                            ui.label(RichText::new("当前 Lyrix Apple Music 接口内置的网页令牌已于 2026-07-19 过期，Apple Music 暂时使用公共歌词源回退。Spotify Cookie 使用当前 Windows 账户加密保存。").size(11.).color(p.secondary));
                         });
                     }
                     if self.section == Section::Messages {
@@ -525,12 +624,20 @@ impl Preferences {
                     }
                     if self.section == Section::Startup {
                         card(ui, p, "登录启动", |ui| {
-                            let startup =
-                                self.startup.get_or_insert_with(native::autostart_enabled);
-                            if toggle(ui, p, "开机自启", "登录 Windows 后自动启动 NieoLand", startup)
+                            let state = native::autostart_status();
+                            let mut startup = state.as_ref().copied().unwrap_or(false);
+                            if toggle(ui, p, "开机自启", "登录 Windows 后自动启动当前目录的 NieoLand", &mut startup)
                             {
-                                native::toggle_autostart();
-                                *startup = native::autostart_enabled();
+                                self.status = match native::set_autostart(startup) {
+                                    Ok(()) => if startup { "已开启开机自启" } else { "已关闭开机自启" }.into(),
+                                    Err(error) => error,
+                                };
+                            }
+                            if let Err(error) = state {
+                                ui.label(RichText::new(error).size(12.).color(p.secondary));
+                            }
+                            if ui.button("系统启动应用设置").clicked() {
+                                native::open("ms-settings:startupapps");
                             }
                         });
                     }
@@ -584,6 +691,48 @@ impl Preferences {
                     ui.add_space(4.0);
                 });
         });
+        if ui
+            .data_mut(|data| data.remove_temp::<bool>(egui::Id::new("theme-open-music")))
+            .unwrap_or(false)
+        {
+            if self.theme_editor.dirty(s) {
+                self.pending_section = Some(Section::Music);
+            } else {
+                self.section = Section::Music;
+            }
+        }
+        if let Some(target) = self.pending_section {
+            let mut apply = false;
+            let mut discard = false;
+            let mut cancel = false;
+            egui::Modal::new(egui::Id::new("theme-unsaved")).show(ui.ctx(), |ui| {
+                ui.heading("主题有未应用的修改");
+                ui.label("应用后切换，或放弃本次主题修改。");
+                ui.horizontal_wrapped(|ui| {
+                    apply = ui.button("应用并切换").clicked();
+                    discard = ui.button("放弃并切换").clicked();
+                    cancel = ui.button("继续编辑").clicked();
+                });
+            });
+            if discard || (apply && self.theme_editor.apply(s)) {
+                if discard {
+                    self.theme_editor.discard();
+                }
+                self.pending_section = None;
+                self.section = target;
+                commit |= apply;
+            } else if cancel {
+                self.pending_section = None;
+            }
+        }
+        if !ui.input(|input| input.pointer.primary_down()) {
+            if let Some(position) = self.position_draft.take() {
+                if s.island.pos != position {
+                    s.island.pos = position;
+                    commit = true;
+                }
+            }
+        }
         self.dirty |= before != serde_json::to_value(&*s).ok();
         if commit && action.is_none() {
             if let Some(keys) = &self.hotkeys {
@@ -618,6 +767,52 @@ impl Preferences {
     }
 }
 
+fn lyric_highlight_color(ui: &mut Ui, p: Palette, media: &mut settings::MediaSettings) -> bool {
+    let mut changed = false;
+    let mut color = media.lyric_highlight_color(p.lyric_highlight);
+    let label = ui.label(RichText::new("逐字高亮颜色").size(13.0).color(p.text));
+    ui.horizontal_wrapped(|ui| {
+        if egui::color_picker::color_edit_button_srgba(
+            ui,
+            &mut color,
+            egui::color_picker::Alpha::Opaque,
+        )
+        .labelled_by(label.id)
+        .on_hover_text("选择主页和收起态的逐字高亮颜色")
+        .changed()
+        {
+            media.lyric_highlight_rgb = Some([color.r(), color.g(), color.b()]);
+            changed = true;
+        }
+        ui.label(format!(
+            "#{:02X}{:02X}{:02X}",
+            color.r(),
+            color.g(),
+            color.b()
+        ));
+        if ui
+            .add_enabled(
+                media.lyric_highlight_rgb.is_some(),
+                egui::Button::new("跟随主题"),
+            )
+            .clicked()
+        {
+            media.lyric_highlight_rgb = None;
+            changed = true;
+        }
+    });
+    ui.label(
+        RichText::new(if media.lyric_highlight_rgb.is_some() {
+            "主页与收起态共用此颜色。"
+        } else {
+            "当前跟随主题强调色。"
+        })
+        .size(11.0)
+        .color(p.secondary),
+    );
+    changed
+}
+
 fn component_toggle(
     ui: &mut Ui,
     p: Palette,
@@ -641,7 +836,7 @@ fn card(ui: &mut Ui, p: Palette, title: &str, body: impl FnOnce(&mut Ui)) {
         .fill(p.card)
         .corner_radius(18.0)
         .inner_margin(14.0)
-        .stroke(egui::Stroke::new(0.5, p.rim.gamma_multiply(0.5)))
+        .stroke(egui::Stroke::new(0.5, p.card_border))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.push_id(title, |ui| {
@@ -784,23 +979,19 @@ fn optional_number(ui: &mut Ui, label: &str, value: &mut Option<f64>) -> bool {
 }
 
 pub(super) fn style(ui: &mut Ui, p: Palette) {
-    let dark = p.text.r() > 128;
+    let dark = p.dark;
     let mut visuals = if dark {
         egui::Visuals::dark()
     } else {
         egui::Visuals::light()
     };
-    let field = if dark {
-        Color32::from_rgba_unmultiplied(18, 28, 33, 155)
-    } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 165)
-    };
+    let field = p.input;
     visuals.override_text_color = Some(p.text);
     visuals.extreme_bg_color = field;
     visuals.faint_bg_color = p.card;
     visuals.window_stroke = egui::Stroke::new(1.0, p.rim);
     visuals.selection.bg_fill = p.accent;
-    visuals.selection.stroke = egui::Stroke::new(1.0, Color32::WHITE);
+    visuals.selection.stroke = egui::Stroke::new(1.0, p.button_text);
     for widget in [
         &mut visuals.widgets.noninteractive,
         &mut visuals.widgets.inactive,
@@ -810,7 +1001,7 @@ pub(super) fn style(ui: &mut Ui, p: Palette) {
     ] {
         widget.bg_fill = field;
         widget.weak_bg_fill = p.card;
-        widget.bg_stroke = egui::Stroke::new(0.7, p.rim);
+        widget.bg_stroke = egui::Stroke::new(0.7, p.input_border);
         widget.fg_stroke = egui::Stroke::new(1.0, p.text);
         widget.corner_radius = egui::CornerRadius::same(8);
         widget.expansion = 0.0;
@@ -819,6 +1010,9 @@ pub(super) fn style(ui: &mut Ui, p: Palette) {
     visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, p.accent.gamma_multiply(0.65));
     visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, p.accent);
     visuals.widgets.active.weak_bg_fill = p.accent.gamma_multiply(0.20);
+    if p.custom {
+        p.apply_widgets(&mut visuals);
+    }
     *ui.visuals_mut() = visuals;
     ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
     ui.spacing_mut().button_padding = vec2(10.0, 6.0);
@@ -945,6 +1139,113 @@ mod navigation_tests {
     }
 
     #[test]
+    fn edge_position_stays_fixed_during_drag_and_updates_on_release() {
+        for theme in ["dark", "light"] {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            let mut preferences = Preferences {
+                section: Section::Appearance,
+                ..Default::default()
+            };
+            let mut settings = Settings::default();
+            let original = settings.island.pos;
+            let _ = draw(
+                &ctx,
+                &mut preferences,
+                &mut settings,
+                640.,
+                Vec::new(),
+                theme,
+            );
+            let output = draw(
+                &ctx,
+                &mut preferences,
+                &mut settings,
+                640.,
+                Vec::new(),
+                theme,
+            );
+            let label = text_center(&output.shapes, "沿边位置");
+            let rail = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect)
+                        if (rect.rect.center().y - label.y).abs() < 1.
+                            && rect.rect.height() < 12.
+                            && rect.rect.width() > 50. =>
+                    {
+                        Some(rect.rect)
+                    }
+                    _ => None,
+                })
+                .expect("position slider rail");
+            let pointer = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            let _ = draw(
+                &ctx,
+                &mut preferences,
+                &mut settings,
+                640.,
+                vec![
+                    egui::Event::PointerMoved(rail.center()),
+                    pointer(rail.center(), true),
+                ],
+                theme,
+            );
+            assert_eq!(
+                settings.island.pos, original,
+                "mouse press moved the window"
+            );
+            let destination = rail.left_center() + vec2(rail.width() * 0.8, 0.);
+            let _ = draw(
+                &ctx,
+                &mut preferences,
+                &mut settings,
+                640.,
+                vec![egui::Event::PointerMoved(destination)],
+                theme,
+            );
+            assert_eq!(settings.island.pos, original, "drag moved the window");
+            let _ = draw(
+                &ctx,
+                &mut preferences,
+                &mut settings,
+                640.,
+                Vec::new(),
+                theme,
+            );
+            assert_eq!(
+                settings.island.pos, original,
+                "holding still committed the drag"
+            );
+            let _ = draw(
+                &ctx,
+                &mut preferences,
+                &mut settings,
+                640.,
+                vec![pointer(destination, false)],
+                theme,
+            );
+            let committed = settings.island.pos;
+            assert!(committed > 0.7, "release did not apply the destination");
+            let _ = draw(
+                &ctx,
+                &mut preferences,
+                &mut settings,
+                640.,
+                Vec::new(),
+                theme,
+            );
+            assert_eq!(settings.island.pos, committed);
+        }
+    }
+
+    #[test]
     fn about_logo_and_licenses_child_fit_and_return_to_about() {
         for width in [520., 640.] {
             for theme in ["dark", "light"] {
@@ -952,7 +1253,6 @@ mod navigation_tests {
                 crate::theme::install_fonts(&ctx);
                 let mut preferences = Preferences {
                     section: Section::App,
-                    startup: Some(false),
                     ..Default::default()
                 };
                 let mut settings = Settings::default();

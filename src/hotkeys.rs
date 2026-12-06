@@ -306,6 +306,13 @@ fn pump(
     bindings: Receiver<[(i32, Option<Binding>); 3]>,
     status: Sender<String>,
 ) {
+    let _capture_hook = match crate::capture::Hook::install() {
+        Ok(hook) => Some(hook),
+        Err(error) => {
+            let _ = status.send(format!("截图快捷键监听失败：{error}；可使用控制页截图入口"));
+            None
+        }
+    };
     let mut message = MSG::default();
     loop {
         let got = unsafe { GetMessageW(&mut message, None, 0, 0) };

@@ -96,15 +96,8 @@ impl Pages {
         } else {
             0.0
         };
-        self.pet.paint(
-            ui,
-            face_center,
-            face_scale,
-            p.text,
-            p.accent,
-            p.text == Color32::WHITE,
-            press,
-        );
+        self.pet
+            .paint(ui, face_center, face_scale, p.text, p.accent, p.dark, press);
 
         if has_lyrics {
             if let Some(next) = self.home_lyrics(ui, lyric_rect, p, settings) {
@@ -165,7 +158,11 @@ impl Pages {
             let response = ui.interact(
                 progress.expand2(vec2(0., 6.)),
                 ui.id().with("media-seek"),
-                Sense::click_and_drag(),
+                if track.is_some_and(|track| track.can_seek) {
+                    Sense::click_and_drag()
+                } else {
+                    Sense::hover()
+                },
             );
             let x = response
                 .interact_pointer_pos()
@@ -178,7 +175,9 @@ impl Pages {
                 vec2(progress.width() * ratio, progress.height()),
             );
             ui.painter().rect_filled(fill, 2, p.text);
-            if response.clicked() || response.drag_stopped() {
+            if track.is_some_and(|track| track.can_seek)
+                && (response.clicked() || response.drag_stopped())
+            {
                 if let Some(x) = x {
                     self.media_actions.push(MediaAction::Seek(x * duration));
                 }
@@ -305,16 +304,27 @@ impl Pages {
                 ui.set_clip_rect(ui.clip_rect().intersect(lyric_rect));
                 if let Some(lyrics) = &self.lyrics {
                     let known = track.is_some_and(|track| track.timeline_known);
-                    let index = if !known {
+                    let index = if !known && lyrics.synced {
                         None
                     } else if lyrics.synced {
                         lyrics.index_at(elapsed)
                     } else {
                         Some(0)
                     };
-                    if known {
-                        self.lyric_view
-                            .paint(ui, lyric_rect, lyrics.clone(), index, p);
+                    if known || !lyrics.synced {
+                        let lyric_palette = Palette {
+                            text: p.lyric_text,
+                            accent: settings.media.lyric_highlight_color(p.lyric_highlight),
+                            ..p
+                        };
+                        self.lyric_view.paint(
+                            ui,
+                            lyric_rect,
+                            lyrics.clone(),
+                            index,
+                            elapsed,
+                            lyric_palette,
+                        );
                     } else {
                         ui.painter().text(
                             lyric_rect.center(),
@@ -325,7 +335,7 @@ impl Pages {
                         );
                     }
                     if track.is_some_and(|track| track.playing) {
-                        ui.ctx().request_repaint_after(Duration::from_millis(66));
+                        ui.ctx().request_repaint_after(Duration::from_millis(33));
                     }
                 } else if track.is_some() && settings.media.lyrics {
                     ui.put(

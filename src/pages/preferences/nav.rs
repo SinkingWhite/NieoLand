@@ -5,6 +5,7 @@ pub(super) enum Section {
     #[default]
     General,
     Appearance,
+    Themes,
     Startup,
     Home,
     Music,
@@ -27,13 +28,16 @@ pub(super) enum Section {
 
 const COMMON: &[Section] = &[
     Section::General,
+    Section::Themes,
     Section::Appearance,
     Section::App,
     Section::Startup,
 ];
 const OTHER: &[Section] = &[Section::Hotkeys];
 const PAGES_TREE: &[(Section, &[Section])] = &[
-    (Section::Home, &[Section::Music, Section::Launcher]),
+    (Section::Home, &[]),
+    (Section::Music, &[]),
+    (Section::Launcher, &[]),
     (Section::Messages, &[]),
     (Section::Stocks, &[]),
     (Section::Weather, &[]),
@@ -47,7 +51,8 @@ impl Section {
     pub fn title(self) -> &'static str {
         match self {
             Self::General => "NieoLand",
-            Self::Appearance => "外观与位置",
+            Self::Appearance => "位置与显示器",
+            Self::Themes => "主题与材质",
             Self::Startup => "开机自启",
             Self::Home => "主页",
             Self::Music => "音乐与歌词",
@@ -72,9 +77,10 @@ impl Section {
     pub fn description(self) -> &'static str {
         match self {
             Self::General => "展开、收起与日常使用习惯",
-            Self::Appearance => "主题、显示器与贴边位置",
+            Self::Appearance => "显示器与贴边位置",
+            Self::Themes => "配色、背景材质与本地主题包",
             Self::Startup => "登录 Windows 时自动启动 NieoLand",
-            Self::Home => "布局、音乐与快捷启动",
+            Self::Home => "音乐卡、操作按钮与主页布局",
             Self::Music => "主页和收起视图的音乐显示",
             Self::Launcher => "主页快捷启动的名称与路径",
             Self::Messages => "通知、邮箱与收起提醒",
@@ -98,6 +104,7 @@ impl Section {
         match self {
             Self::General => '\u{e7f4}',
             Self::Appearance => '\u{e790}',
+            Self::Themes => '\u{e790}',
             Self::Startup => '\u{e7e8}',
             Self::Home => '\u{e80f}',
             Self::Music => '\u{e8d6}',
@@ -136,114 +143,108 @@ impl Section {
 impl Preferences {
     pub(super) fn sidebar(&mut self, ui: &mut Ui, sidebar: egui::Rect, p: Palette) -> bool {
         let inner = sidebar.shrink(8.);
-        let common = egui::Rect::from_min_size(
-            inner.min,
-            vec2(inner.width(), 24. + COMMON.len() as f32 * 36.),
-        );
-        let list = egui::Rect::from_min_max(pos2(inner.left(), common.bottom() + 6.), inner.max);
         let mut changed = false;
         ui.scope_builder(
             egui::UiBuilder::new()
-                .id_salt("settings-common")
-                .max_rect(common),
+                .id_salt("settings-sidebar")
+                .max_rect(inner),
             |ui| {
-                ui.set_clip_rect(ui.clip_rect().intersect(common));
+                ui.set_clip_rect(ui.clip_rect().intersect(inner));
                 ui.spacing_mut().item_spacing.y = 4.;
-                heading(ui, "常用功能", p);
-                for &section in COMMON {
-                    if row(
-                        ui,
-                        section,
-                        if self.section == Section::Licenses {
-                            Section::App
-                        } else {
-                            self.section
-                        },
-                        false,
-                        false,
-                        false,
-                        p,
-                    )
-                    .0
-                    {
-                        changed |= self.section != section;
-                        self.section = section;
-                    }
-                }
-            },
-        );
-        ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
-            ui.set_clip_rect(ui.clip_rect().intersect(list));
-            ui.spacing_mut().item_spacing.y = 4.;
-            egui::ScrollArea::vertical()
-                .id_salt("settings-tree")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    heading(ui, "页面设置", p);
-                    for &(parent, children) in PAGES_TREE {
-                        let mut open = self.expanded_pages.contains(&parent);
-                        let (selected, toggled) = row(
-                            ui,
-                            parent,
-                            self.section,
-                            false,
-                            !children.is_empty(),
-                            open,
-                            p,
-                        );
-                        if selected {
-                            changed |= self.section != parent;
-                            self.section = parent;
-                            open = true;
-                        }
-                        if toggled {
-                            open = !open;
-                            if !open && children.contains(&self.section) {
-                                self.section = parent;
-                                changed = true;
+                egui::ScrollArea::vertical()
+                    .id_salt("settings-navigation")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        heading(ui, "常用功能", p);
+                        for &section in COMMON {
+                            if row(
+                                ui,
+                                section,
+                                if self.section == Section::Licenses {
+                                    Section::App
+                                } else {
+                                    self.section
+                                },
+                                false,
+                                false,
+                                false,
+                                p,
+                            )
+                            .0
+                            {
+                                changed |= self.section != section;
+                                self.section = section;
                             }
                         }
-                        if open {
-                            self.expanded_pages.insert(parent);
-                        } else {
-                            self.expanded_pages.remove(&parent);
-                        }
-                        if !children.is_empty() {
-                            let id = ui.id().with(("settings-children", parent));
-                            let mut state =
+                        heading(ui, "页面设置", p);
+                        for &(parent, children) in PAGES_TREE {
+                            let mut open = self.expanded_pages.contains(&parent);
+                            let (selected, toggled) = row(
+                                ui,
+                                parent,
+                                self.section,
+                                false,
+                                !children.is_empty(),
+                                open,
+                                p,
+                            );
+                            if selected {
+                                changed |= self.section != parent;
+                                self.section = parent;
+                                open = true;
+                            }
+                            if toggled {
+                                open = !open;
+                                if !open && children.contains(&self.section) {
+                                    self.section = parent;
+                                    changed = true;
+                                }
+                            }
+                            if open {
+                                self.expanded_pages.insert(parent);
+                            } else {
+                                self.expanded_pages.remove(&parent);
+                            }
+                            if !children.is_empty() {
+                                let id = ui.id().with(("settings-children", parent));
+                                let mut state =
                                 egui::collapsing_header::CollapsingState::load_with_default_open(
                                     ui.ctx(),
                                     id,
                                     false,
                                 );
-                            state.set_open(open);
-                            state.show_body_unindented(ui, |ui| {
-                                let top = ui.cursor().top();
-                                for &child in children {
-                                    if row(ui, child, self.section, true, false, false, p).0 {
-                                        changed |= self.section != child;
-                                        self.section = child;
+                                state.set_open(open);
+                                state.show_body_unindented(ui, |ui| {
+                                    let top = ui.cursor().top();
+                                    for &child in children {
+                                        if row(ui, child, self.section, true, false, false, p).0 {
+                                            changed |= self.section != child;
+                                            self.section = child;
+                                        }
                                     }
-                                }
-                                ui.painter().line_segment(
-                                    [
-                                        pos2(ui.max_rect().left() + 14., top + 4.),
-                                        pos2(ui.max_rect().left() + 14., ui.cursor().top() - 4.),
-                                    ],
-                                    egui::Stroke::new(1., p.rim.gamma_multiply(0.65)),
-                                );
-                            });
+                                    ui.painter().line_segment(
+                                        [
+                                            pos2(ui.max_rect().left() + 14., top + 4.),
+                                            pos2(
+                                                ui.max_rect().left() + 14.,
+                                                ui.cursor().top() - 4.,
+                                            ),
+                                        ],
+                                        egui::Stroke::new(1., p.rim.gamma_multiply(0.65)),
+                                    );
+                                });
+                            }
                         }
-                    }
-                    heading(ui, "其他功能", p);
-                    for &section in OTHER {
-                        if row(ui, section, self.section, false, false, false, p).0 {
-                            changed |= self.section != section;
-                            self.section = section;
+                        heading(ui, "其他功能", p);
+                        for &section in OTHER {
+                            if row(ui, section, self.section, false, false, false, p).0 {
+                                changed |= self.section != section;
+                                self.section = section;
+                            }
                         }
-                    }
-                });
-        });
+                    });
+            },
+        );
         changed
     }
 }
@@ -358,7 +359,6 @@ mod tests {
             assert!(sections.insert(section));
         }
         for &(parent, children) in PAGES_TREE {
-            assert!(parent.page_key().is_some());
             assert!(sections.insert(parent));
             for &child in children {
                 assert!(child.page_key().is_none());
@@ -374,17 +374,23 @@ mod tests {
                 1
             );
         }
-        assert_eq!(sections.len(), 20);
+        assert_eq!(sections.len(), 21);
         assert_eq!(
-            &COMMON[..3],
-            &[Section::General, Section::Appearance, Section::App]
+            &COMMON[..4],
+            &[
+                Section::General,
+                Section::Themes,
+                Section::Appearance,
+                Section::App
+            ]
         );
         assert!(COMMON.contains(&Section::Startup));
         assert!(!COMMON.contains(&Section::Licenses) && !OTHER.contains(&Section::Licenses));
-        assert!(PAGES_TREE
-            .iter()
-            .any(|(parent, children)| *parent == Section::Home
-                && children.contains(&Section::Launcher)));
+        for section in [Section::Home, Section::Music, Section::Launcher] {
+            assert!(PAGES_TREE
+                .iter()
+                .any(|(parent, children)| *parent == section && children.is_empty()));
+        }
         assert!(PAGES_TREE
             .iter()
             .any(|(parent, children)| *parent == Section::Controls

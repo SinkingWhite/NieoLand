@@ -9,6 +9,7 @@ __pycache__/
 
 # Local diagnostics, retired prototypes and runtime data are not source assets.
 /experiments/
+/Developdocs/
 /data/
 /dist/
 *.log

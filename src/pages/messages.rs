@@ -412,11 +412,8 @@ fn source(index: usize, p: Palette) -> (&'static str, char, Color32) {
 
 fn action_button(ui: &mut Ui, p: Palette, text: &str, width: f32) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
-    ui.painter().rect_filled(
-        rect,
-        10.0,
-        if response.hovered() { p.hover } else { p.card },
-    );
+    ui.painter()
+        .rect_filled(rect, 10.0, p.button_fill(&response));
     if response.has_focus() {
         ui.painter().rect_stroke(
             rect,
@@ -425,7 +422,14 @@ fn action_button(ui: &mut Ui, p: Palette, text: &str, width: f32) -> bool {
             egui::StrokeKind::Inside,
         );
     }
-    paint_text(ui, rect.center(), Align2::CENTER_CENTER, text, 11.5, p.text);
+    paint_text(
+        ui,
+        rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        11.5,
+        p.button_text,
+    );
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), text));
     response

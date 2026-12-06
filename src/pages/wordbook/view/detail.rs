@@ -51,13 +51,7 @@ impl Editor {
         if !self.open {
             return false;
         }
-        let p = if p.tint == Palette::new("dark").tint {
-            Palette::new("dark")
-        } else {
-            Palette::new("light")
-        };
-        let dark = p.text.r() > 128;
-        let foreground = if dark { Color32::BLACK } else { Color32::WHITE };
+        let dark = p.dark;
         let background = if dark {
             Color32::from_rgb(20, 24, 28)
         } else {
@@ -99,14 +93,9 @@ impl Editor {
                         let active = self.tab == index;
                         if ui
                             .add(
-                                Button::new(label(
-                                    *title,
-                                    13.0,
-                                    if active { foreground } else { p.text },
-                                ))
-                                .fill(if active { p.text } else { p.card })
-                                .corner_radius(12)
-                                .min_size(vec2(80.0, 30.0)),
+                                p.select_button(title, 13.0, active)
+                                    .corner_radius(12)
+                                    .min_size(vec2(80.0, 30.0)),
                             )
                             .clicked()
                         {
@@ -205,8 +194,7 @@ impl Editor {
                         save = ui
                             .add_enabled(
                                 valid,
-                                Button::new(label("保存到本地", 13.0, foreground))
-                                    .fill(p.text)
+                                p.action_button("保存到本地", 13.0, true)
                                     .corner_radius(12)
                                     .min_size(vec2(112.0, 34.0)),
                             )

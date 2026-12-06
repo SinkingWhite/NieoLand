@@ -101,7 +101,7 @@ pub(super) fn paint(ui: &Ui, rect: Rect, brand: Brand, p: Palette) {
         (rect.width() * density).round().clamp(1.0, 512.0) as u32,
         (rect.height() * density).round().clamp(1.0, 512.0) as u32,
     ];
-    if let Some(texture) = texture(ui.ctx(), brand, p.text.r() > 128, size) {
+    if let Some(texture) = texture(ui.ctx(), brand, p.dark, size) {
         ui.painter().image(
             texture.id(),
             rect,

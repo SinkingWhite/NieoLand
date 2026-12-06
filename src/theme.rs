@@ -1,6 +1,10 @@
 #[cfg(windows)]
 use egui::FontData;
 use egui::{self, Color32, FontFamily, FontId, Pos2, Rect};
+pub mod assets;
+pub mod model;
+pub mod package;
+pub mod resolve;
 #[cfg(windows)]
 use memmap2::Mmap;
 #[cfg(windows)]
@@ -213,8 +217,10 @@ pub fn choose(theme: &str, behind: Color32) -> &str {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
+    pub dark: bool,
+    pub custom: bool,
     pub text: Color32,
     pub secondary: Color32,
     pub subtle: Color32,
@@ -230,11 +236,25 @@ pub struct Palette {
     pub tint: [u8; 4],
     pub tint2: Option<[u8; 4]>,
     pub rim: Color32,
+    pub secondary_accent: Color32,
+    pub sidebar: Color32,
+    pub input: Color32,
+    pub card_border: Color32,
+    pub input_border: Color32,
+    pub button: Color32,
+    pub button_text: Color32,
+    pub button_hover: Color32,
+    pub button_pressed: Color32,
+    pub button_disabled: Color32,
+    pub lyric_text: Color32,
+    pub lyric_highlight: Color32,
 }
 
 impl Palette {
     pub fn new(theme: &str) -> Self {
         let dark = Self {
+            dark: true,
+            custom: false,
             text: Color32::WHITE,
             // The reference tints white down instead of using grey: on a bright
             // wallpaper the glass surface is ~lum 145, so an opaque grey 143/192
@@ -253,9 +273,22 @@ impl Palette {
             tint: [28, 28, 34, 120],
             tint2: None,
             rim: rgba(255, 255, 255, 55),
+            secondary_accent: Color32::from_rgb(126, 214, 196),
+            sidebar: Color32::TRANSPARENT,
+            input: Color32::TRANSPARENT,
+            card_border: Color32::TRANSPARENT,
+            input_border: Color32::TRANSPARENT,
+            button: Color32::TRANSPARENT,
+            button_text: Color32::TRANSPARENT,
+            button_hover: Color32::TRANSPARENT,
+            button_pressed: Color32::TRANSPARENT,
+            button_disabled: Color32::TRANSPARENT,
+            lyric_text: Color32::TRANSPARENT,
+            lyric_highlight: Color32::TRANSPARENT,
         };
-        match theme {
+        let mut result = match theme {
             "light" => Self {
+                dark: false,
                 text: Color32::from_rgb(16, 18, 24),
                 secondary: Color32::from_rgb(54, 57, 65),
                 subtle: Color32::from_rgb(91, 94, 100),
@@ -287,6 +320,7 @@ impl Palette {
                 ..dark
             },
             "sky" => Self {
+                dark: false,
                 text: Color32::from_rgb(12, 32, 56),
                 secondary: Color32::from_rgb(34, 57, 81),
                 subtle: Color32::from_rgb(60, 85, 108),
@@ -302,9 +336,27 @@ impl Palette {
                 tint: [50, 171, 253, 215],
                 tint2: Some([247, 239, 225, 230]),
                 rim: rgba(255, 255, 255, 180),
+                ..dark
             },
             _ => dark,
-        }
+        };
+        // These defaults retain the existing preset controls.
+        result.sidebar = result.card;
+        result.input = if result.dark {
+            rgba(18, 28, 33, 155)
+        } else {
+            rgba(255, 255, 255, 165)
+        };
+        result.card_border = result.rim.gamma_multiply(0.5);
+        result.input_border = result.rim;
+        result.button = result.card;
+        result.button_text = result.text;
+        result.button_hover = result.hover;
+        result.button_pressed = result.pill;
+        result.button_disabled = result.card.gamma_multiply(0.4);
+        result.lyric_text = result.text;
+        result.lyric_highlight = result.accent;
+        result
     }
 
     pub fn stock_change(self, positive: bool) -> Color32 {
@@ -315,16 +367,76 @@ impl Palette {
         }
     }
 
+    /// The shared widget states used by buttons, combo boxes and popup controls.
+    /// Text fields keep their own background through `extreme_bg_color`.
+    pub fn apply_widgets(self, visuals: &mut egui::Visuals) {
+        // Let each widget select its foreground; a global text override also
+        // overrides plain ui.button labels and would mask button_text.
+        visuals.override_text_color = None;
+        for (widget, fill) in [
+            (&mut visuals.widgets.inactive, self.button),
+            (&mut visuals.widgets.hovered, self.button_hover),
+            (&mut visuals.widgets.active, self.button_pressed),
+            (&mut visuals.widgets.open, self.pill),
+            (&mut visuals.widgets.noninteractive, self.button_disabled),
+        ] {
+            widget.bg_fill = fill;
+            widget.weak_bg_fill = fill;
+            widget.fg_stroke = egui::Stroke::new(1.0, self.button_text);
+        }
+        visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, self.text);
+    }
+
+    pub fn action_button(self, title: &str, size: f32, primary: bool) -> egui::Button<'_> {
+        let text = if self.custom {
+            self.button_text
+        } else if primary {
+            self.selected
+        } else {
+            self.text
+        };
+        let button = egui::Button::new(egui::RichText::new(title).size(size).color(text));
+        // Custom themes take all interaction states from apply_widgets; an
+        // explicit fill here would mask the hovered/pressed/disabled tokens.
+        if self.custom {
+            button
+        } else {
+            button.fill(if primary { self.fill } else { self.card })
+        }
+    }
+
+    pub fn select_button(self, title: &str, size: f32, selected: bool) -> egui::Button<'_> {
+        if selected {
+            let text = if self.custom {
+                self.button_text
+            } else {
+                self.selected
+            };
+            egui::Button::new(egui::RichText::new(title).size(size).color(text)).fill(self.pill)
+        } else {
+            self.action_button(title, size, false)
+        }
+    }
+
+    /// State colors for filled buttons that paint their own contents.
+    pub fn button_fill(self, response: &egui::Response) -> Color32 {
+        if !response.enabled() {
+            self.button_disabled
+        } else if response.is_pointer_button_down_on() {
+            self.button_pressed
+        } else if response.hovered() || response.has_focus() {
+            self.button_hover
+        } else {
+            self.button
+        }
+    }
+
     pub fn surface(self, point: Pos2, body: Rect, blur: bool) -> Color32 {
         let v = ((point.y - body.top()) / body.height()).clamp(0.0, 1.0);
         let axis = egui::vec2(body.width() * 0.25, body.height());
         let amount = ((point - body.min).dot(axis) / axis.length_sq()).clamp(0.0, 1.0);
         let to = self.tint2.unwrap_or(self.tint);
-        let top_gloss = if self.text == Color32::WHITE {
-            14.0
-        } else {
-            26.0
-        };
+        let top_gloss = if self.dark { 14.0 } else { 26.0 };
         let shine =
             ((1.0 - v * 2.0).max(0.0) * top_gloss + (v * 2.0 - 1.0).max(0.0) * 10.0) / 255.0;
         let channel = |i: usize| {

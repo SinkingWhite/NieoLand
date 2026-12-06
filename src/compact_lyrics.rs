@@ -1,3 +1,4 @@
+use crate::music_lyrics::LyricsLine;
 use crate::theme::Palette;
 use egui::{pos2, vec2, Color32, FontId, Rect, Stroke, Ui};
 use std::time::Duration;
@@ -18,7 +19,7 @@ struct Line {
 
 impl View {
     fn update(&mut self, text: Option<&str>, now: f64) -> bool {
-        let text = text.map(str::trim).filter(|text| !text.is_empty());
+        let text = text.filter(|text| !text.trim().is_empty());
         let dt = self
             .last_time
             .map_or(0., |last| (now - last).clamp(0., 0.05) as f32);
@@ -78,13 +79,13 @@ impl View {
         &mut self,
         ui: &Ui,
         rect: Rect,
-        text: Option<&str>,
+        timed: Option<(&LyricsLine, f32)>,
         playing: bool,
         alpha: f32,
         p: Palette,
     ) {
         let now = ui.input(|i| i.time);
-        let moving = self.update(text, now);
+        let moving = self.update(timed.map(|(line, _)| line.text.as_str()), now);
         let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
         let width = (rect.width() - 4.).max(1.);
         let mut scrolling = false;
@@ -125,10 +126,13 @@ impl View {
                 } else {
                     center.x - galley.size().x / 2.
                 };
-                painter.galley_with_override_text_color(
+                crate::lyric_paint::paint(
+                    &painter,
                     pos2(x, center.y - galley.size().y / 2.),
                     galley,
+                    timed.filter(|(active, _)| active.text == *text),
                     color,
+                    p.accent.gamma_multiply(alpha * line.opacity),
                 );
             } else {
                 notes = true;
@@ -153,7 +157,9 @@ impl View {
         }
         if moving {
             ui.ctx().request_repaint_after(Duration::from_millis(16));
-        } else if playing && (notes || scrolling) {
+        } else if playing
+            && (notes || scrolling || timed.is_some_and(|(line, _)| !line.words.is_empty()))
+        {
             ui.ctx().request_repaint_after(Duration::from_millis(33));
         }
     }

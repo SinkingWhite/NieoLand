@@ -64,6 +64,7 @@ impl ControlSettings {
 #[serde(default)]
 pub struct Settings {
     pub island: IslandSettings,
+    pub appearance: crate::theme::model::Appearance,
     pub hotkeys: Hotkeys,
     pub weather: WeatherSettings,
     pub launcher: Vec<Launcher>,
@@ -108,6 +109,7 @@ pub struct IslandSettings {
     pub edge_strip: bool,
     pub passthrough: bool,
     pub exclude_from_capture: bool,
+    pub capture_protection: bool,
     pub hover_expand_ms: u64,
     pub collapse_delay_ms: u64,
     pub auto_cycle_s: u64,
@@ -167,8 +169,17 @@ pub struct PriceAlert {
 pub struct MediaSettings {
     pub auto_show: bool,
     pub lyrics: bool,
+    pub spotify_cookie: String,
+    pub lyric_highlight_rgb: Option<[u8; 3]>,
     #[serde(flatten)]
     rest: serde_json::Map<String, serde_json::Value>,
+}
+
+impl MediaSettings {
+    pub fn lyric_highlight_color(&self, fallback: egui::Color32) -> egui::Color32 {
+        self.lyric_highlight_rgb
+            .map_or(fallback, |[r, g, b]| egui::Color32::from_rgb(r, g, b))
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -300,6 +311,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             island: IslandSettings::default(),
+            appearance: Default::default(),
             hotkeys: Hotkeys::default(),
             weather: WeatherSettings::default(),
             stocks: StockSettings::default(),
@@ -338,6 +350,7 @@ impl Default for IslandSettings {
             edge_strip: false,
             passthrough: false,
             exclude_from_capture: false,
+            capture_protection: false,
             hover_expand_ms: 120,
             collapse_delay_ms: 320,
             auto_cycle_s: 30,
@@ -383,6 +396,8 @@ impl Default for MediaSettings {
         Self {
             auto_show: true,
             lyrics: true,
+            spotify_cookie: String::new(),
+            lyric_highlight_rgb: None,
             rest: Default::default(),
         }
     }
@@ -457,12 +472,47 @@ impl Settings {
             #[cfg(not(windows))]
             return Err("此系统暂不支持安全保存翻译密钥".into());
         }
+        let media = value["media"].as_object_mut().ok_or("音乐配置无效")?;
+        let name = "spotify_cookie";
+        let envelope = format!("{name}_dpapi");
+        media.remove(name);
+        // Retain an unreadable envelope, but remove one after a successful
+        // decrypt when the user explicitly clears the plaintext field.
+        if !self.media.spotify_cookie.is_empty() {
+            #[cfg(windows)]
+            {
+                use base64::{engine::general_purpose::STANDARD, Engine};
+                let sealed = crate::credentials::protect(self.media.spotify_cookie.as_bytes())?;
+                media.insert(format!("{name}_dpapi"), STANDARD.encode(sealed).into());
+            }
+            #[cfg(not(windows))]
+            return Err("此系统暂不支持安全保存音乐凭据".into());
+        } else if !self.media.rest.contains_key(&envelope) {
+            media.remove(&envelope);
+        }
         Ok(serde_json::to_vec_pretty(&value)?)
     }
 
     fn from_value(mut value: serde_json::Value) -> Option<Self> {
         value.as_object_mut()?.remove("wechat");
         let mut settings: Self = serde_json::from_value(value).ok()?;
+        let envelope = "spotify_cookie_dpapi";
+        if settings.media.rest.contains_key(envelope) {
+            settings.media.spotify_cookie.clear();
+            #[cfg(windows)]
+            {
+                use base64::{engine::general_purpose::STANDARD, Engine};
+                let decoded = settings.media.rest[envelope]
+                    .as_str()
+                    .and_then(|text| STANDARD.decode(text).ok())
+                    .and_then(|bytes| crate::credentials::unprotect(&bytes).ok())
+                    .and_then(|bytes| String::from_utf8(bytes).ok());
+                if let Some(decoded) = decoded {
+                    settings.media.spotify_cookie = decoded;
+                    settings.media.rest.remove(envelope);
+                }
+            }
+        }
         if settings.translate.rest.contains_key("api_key_dpapi") {
             // An unreadable encrypted key must not fall back to plaintext or be
             // erased by unrelated settings changes. Keep its envelope on failure.
@@ -485,7 +535,7 @@ impl Settings {
     }
 
     pub fn load() -> Self {
-        let (settings, legacy_key) = fs::read(config_path())
+        let (mut settings, legacy_key) = fs::read(config_path())
             .ok()
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
             .and_then(|value| {
@@ -496,6 +546,20 @@ impl Settings {
                 Self::from_value(value).map(|settings| (settings, legacy))
             })
             .unwrap_or_default();
+        let previous_appearance = settings.appearance.clone();
+        match crate::theme::package::migrate_builtin_overrides(
+            &mut settings.appearance,
+            &settings.island.theme,
+        ) {
+            Ok(true) => {
+                if let Err(error) = settings.try_save() {
+                    settings.appearance = previous_appearance;
+                    eprintln!("主题迁移未保存，保留原外观：{error}");
+                }
+            }
+            Ok(false) => {}
+            Err(error) => eprintln!("主题迁移未完成，保留原外观：{error}"),
+        }
         // Re-saving also migrates legacy plaintext keys to current-user DPAPI.
         if !config_path().exists() || legacy_key {
             Self::save(&settings);
@@ -505,6 +569,10 @@ impl Settings {
 
     pub fn save(&self) {
         let _ = self.save_at(&config_path());
+    }
+
+    pub fn try_save(&self) -> Result<(), Box<dyn std::error::Error>> {
+        self.save_at(&config_path())
     }
 
     fn save_at(&self, path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -573,6 +641,54 @@ mod security_tests {
             Settings::from_value(value).unwrap().translate.api_key,
             "synthetic-translation-secret"
         );
+    }
+
+    #[test]
+    fn music_credentials_are_encrypted_round_trip_and_can_be_cleared() {
+        let mut settings = Settings::default();
+        settings.media.spotify_cookie = "synthetic-spotify-cookie".into();
+        let bytes = settings.disk_bytes().unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("synthetic-"));
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(value["media"]["spotify_cookie"].is_null());
+        let mut restored = Settings::from_value(value).unwrap();
+        assert_eq!(restored.media.spotify_cookie, settings.media.spotify_cookie);
+        restored.media.spotify_cookie.clear();
+        let value: serde_json::Value =
+            serde_json::from_slice(&restored.disk_bytes().unwrap()).unwrap();
+        assert!(value["media"].get("spotify_cookie_dpapi").is_none());
+    }
+
+    #[test]
+    fn unreadable_music_credentials_survive_unrelated_saves() {
+        let settings = Settings::from_value(serde_json::json!({"media": {
+            "spotify_cookie": "must-not-fall-back", "spotify_cookie_dpapi": "invalid-envelope"
+        }}))
+        .unwrap();
+        assert!(settings.media.spotify_cookie.is_empty());
+        let saved: serde_json::Value =
+            serde_json::from_slice(&settings.disk_bytes().unwrap()).unwrap();
+        assert_eq!(saved["media"]["spotify_cookie_dpapi"], "invalid-envelope");
+        assert!(saved["media"]["spotify_cookie"].is_null());
+    }
+
+    #[test]
+    fn old_plaintext_music_credentials_migrate_and_can_be_removed() {
+        let settings = Settings::from_value(serde_json::json!({"media": {
+            "spotify_cookie": "synthetic-legacy-cookie"
+        }}))
+        .unwrap();
+        assert_eq!(settings.media.spotify_cookie, "synthetic-legacy-cookie");
+        let value: serde_json::Value =
+            serde_json::from_slice(&settings.disk_bytes().unwrap()).unwrap();
+        assert!(value["media"]["spotify_cookie"].is_null());
+        assert!(value["media"]["spotify_cookie_dpapi"].is_string());
+        assert!(!value.to_string().contains("synthetic-legacy"));
+        let mut cleared = Settings::from_value(value).unwrap();
+        cleared.media.spotify_cookie.clear();
+        let value: serde_json::Value =
+            serde_json::from_slice(&cleared.disk_bytes().unwrap()).unwrap();
+        assert!(value["media"].get("spotify_cookie_dpapi").is_none());
     }
 
     #[test]

@@ -8,6 +8,7 @@ pub(super) struct LyricView {
     source: Option<Arc<Lyrics>>,
     lines: Vec<Line>,
     last_time: Option<f64>,
+    last_position: Option<f32>,
     index: Option<usize>,
 }
 
@@ -29,13 +30,23 @@ impl LyricView {
         rect: Rect,
         lyrics: Arc<Lyrics>,
         index: Option<usize>,
+        seconds: f32,
         palette: Palette,
     ) {
         let now = ui.input(|input| input.time);
-        let dt = self
+        let wall_dt = self
             .last_time
             .map_or(1.0 / 60.0, |last| (now - last).clamp(0.0, 0.05) as f32);
+        let position_dt = self.last_position.map_or(wall_dt, |last| {
+            (seconds - last).abs().clamp(0.0, wall_dt * 2.0 + 0.005)
+        });
+        let dt = if lyrics.synced {
+            position_dt.max(0.001)
+        } else {
+            wall_dt
+        };
         self.last_time = Some(now);
+        self.last_position = Some(seconds);
         if !self
             .source
             .as_ref()
@@ -158,10 +169,13 @@ impl LyricView {
             } else {
                 center.x - galley.size().x * 0.5
             };
-            painter.galley_with_override_text_color(
+            crate::lyric_paint::paint(
+                &painter,
                 egui::pos2(x, center.y - galley.size().y * 0.5),
                 galley,
+                (Some(line.index) == index).then(|| (&lyrics.lines[line.index], seconds)),
                 tint,
+                palette.accent.gamma_multiply(line.opacity),
             );
         }
         self.lines

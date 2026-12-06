@@ -524,15 +524,10 @@ fn language(ui: &mut Ui, id: &str, selected: &mut String, auto: bool, p: Palette
 
 fn button(ui: &mut Ui, title: &str, primary: bool, p: Palette) -> bool {
     ui.add(
-        egui::Button::new(label(
-            title,
-            12.5,
-            if primary { p.selected } else { p.text },
-        ))
-        .fill(if primary { p.fill } else { p.card })
-        .stroke(egui::Stroke::NONE)
-        .corner_radius(12)
-        .min_size(egui::vec2(0.0, 30.0)),
+        p.action_button(title, 12.5, primary)
+            .stroke(egui::Stroke::NONE)
+            .corner_radius(12)
+            .min_size(egui::vec2(0.0, 30.0)),
     )
     .clicked()
 }
@@ -573,6 +568,67 @@ fn swap_button(ui: &mut Ui, enabled: bool, p: Palette) -> egui::Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn translation_actions_render_the_theme_button_background() {
+        let ctx = Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut panel = Panel::default();
+        panel.history_loaded = true;
+        let mut settings = Settings::default();
+        settings
+            .appearance
+            .overrides
+            .entry("dark".into())
+            .or_default()
+            .dark
+            .colors
+            .insert(
+                "button_background".into(),
+                crate::theme::model::Color([123, 31, 67, 255]),
+            );
+        let p = crate::theme::resolve::resolve(&settings.appearance, "dark", egui::Color32::BLACK)
+            .palette;
+        for _ in 0..2 {
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(620.0, 400.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ctx, |ui| {
+                            panel.show(ui, p, &mut settings);
+                        });
+                },
+            );
+            for title in ["翻译", "翻译剪贴板", "设置翻译服务"] {
+                let text = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text() == title => Some(text),
+                        _ => None,
+                    })
+                    .expect("translation action must be visible");
+                let fill = output
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Rect(rect) if rect.rect.contains(text.pos) => Some(rect),
+                        _ => None,
+                    })
+                    .min_by(|a, b| a.rect.area().total_cmp(&b.rect.area()))
+                    .expect("action must have a background")
+                    .fill;
+                assert_eq!(fill, p.button, "{title} bypasses the theme");
+            }
+        }
+    }
 
     #[test]
     fn text_controls_fit_the_translation_page_height() {

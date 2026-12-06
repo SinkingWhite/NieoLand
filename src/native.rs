@@ -11,10 +11,6 @@ use windows::{
                 HMONITOR, HRGN, MONITORINFOEXW, MONITOR_DEFAULTTOPRIMARY, WINDING,
             },
         },
-        System::Registry::{
-            RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ,
-            RRF_RT_REG_SZ,
-        },
         UI::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             Shell::ShellExecuteW,
@@ -30,7 +26,9 @@ use windows::{
     },
 };
 
+mod autostart;
 mod layered;
+pub use autostart::{autostart_status, set_autostart, toggle_autostart, wait_for_desktop};
 pub use layered::present_layered;
 
 pub fn preview_page(hwnd: HWND, rendered: bool) -> Option<usize> {
@@ -948,46 +946,4 @@ pub fn notification_group(hwnd: HWND) -> Option<usize> {
     crate::notices::GROUPS
         .iter()
         .position(|(_, process, _, _)| *process == exe)
-}
-
-const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const RUN_NAME: PCWSTR = w!("NieoLand");
-
-pub fn autostart_enabled() -> bool {
-    let mut size = 0;
-    unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            RUN_KEY,
-            RUN_NAME,
-            RRF_RT_REG_SZ,
-            None,
-            None,
-            Some(&mut size),
-        )
-    }
-    .is_ok()
-}
-
-pub fn toggle_autostart() {
-    unsafe {
-        if autostart_enabled() {
-            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_NAME);
-        } else if let Ok(exe) = std::env::current_exe() {
-            let cmd: Vec<u16> = [b'"' as u16]
-                .into_iter()
-                .chain(exe.as_os_str().encode_wide())
-                .chain([b'"' as u16])
-                .chain([0])
-                .collect();
-            let _ = RegSetKeyValueW(
-                HKEY_CURRENT_USER,
-                RUN_KEY,
-                RUN_NAME,
-                REG_SZ.0,
-                Some(cmd.as_ptr().cast()),
-                (cmd.len() * size_of::<u16>()) as u32,
-            );
-        }
-    }
 }

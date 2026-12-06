@@ -2,6 +2,24 @@
 // Copyright (c) 2026 小唐的Token and Daozai contributors. MIT; assets/daozai.LICENSE.
 //! 歌词：按播放器与歌曲信息匹配 QQ 音乐、网易云及 LRCLIB，同步歌词成功后缓存。
 
+mod lyrix_source;
+pub(crate) use lyrix_source::player as player_for_source;
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Request {
+    pub source: String,
+    pub title: String,
+    pub artist: String,
+    #[serde(default)]
+    pub album: String,
+    #[serde(default)]
+    pub album_artist: String,
+    pub duration: f32,
+    #[serde(default)]
+    pub song_id: Option<u64>,
+    pub manual: bool,
+}
+
 const MAX_TEXT: usize = 1024 * 1024;
 const MAX_LINES: usize = 5000;
 const MAX_LINE_TEXT: usize = 8192;
@@ -131,6 +149,28 @@ fn write_negative(path: &std::path::Path, plain: Option<&Lyrics>) {
 pub struct LyricsLine {
     pub t: f32,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<LyricsWord>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct LyricsWord {
+    /// Seconds from the beginning of the track, including the line start.
+    pub t: f32,
+    pub duration: f32,
+    pub text: String,
+}
+
+impl LyricsWord {
+    pub fn progress(&self, seconds: f32) -> f32 {
+        if seconds < self.t {
+            0.0
+        } else if self.duration <= 0.0 {
+            1.0
+        } else {
+            ((seconds - self.t) / self.duration).clamp(0.0, 1.0)
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -221,6 +261,7 @@ pub fn parse_lrc(raw: &str) -> Lyrics {
             lines.push(LyricsLine {
                 t,
                 text: body.to_string(),
+                words: Vec::new(),
             });
         }
     }
@@ -243,6 +284,7 @@ pub fn from_plain(raw: &str) -> Lyrics {
         .map(|l| LyricsLine {
             t: 0.0,
             text: l.trim().to_string(),
+            words: Vec::new(),
         })
         .collect();
     Lyrics {
@@ -1044,16 +1086,49 @@ impl Lyrics {
     }
 }
 
-pub fn fetch_for_source(
-    source: &str,
-    track: &str,
-    artist: &str,
-    duration: f64,
-    song_id: Option<u64>,
-    manual: bool,
-) -> Result<Lyrics, FetchError> {
+pub fn fetch_for_source(request: &Request) -> Result<Lyrics, FetchError> {
     take_trace();
-    let _skip = SkipNegative::set(manual);
+    let _skip = SkipNegative::set(request.manual);
+    let preferred = lyrix_source::fetch(request);
+    if let Ok(lyrics) = &preferred {
+        if lyrics.synced && !romanized(&request.title, lyrics) {
+            return preferred;
+        }
+    }
+    let result = fetch_legacy(request);
+    let result = match result {
+        Ok(lyrics) if lyrics.synced => Ok(lyrics),
+        fallback => preferred.or(fallback),
+    };
+    let summary = outcome(&result);
+    let steps = take_trace().join(" → ");
+    let directory = crate::settings::data_dir().join("diagnostics");
+    if std::fs::create_dir_all(&directory).is_ok() {
+        use std::io::Write;
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(directory.join("lyrics.log"))
+        {
+            let _ = writeln!(
+                file,
+                "{} | {} | {} → {summary} {steps}",
+                request.source, request.title, request.artist
+            );
+        }
+    }
+    result
+}
+
+fn fetch_legacy(request: &Request) -> Result<Lyrics, FetchError> {
+    let Request {
+        source,
+        title: track,
+        artist,
+        song_id,
+        ..
+    } = request;
+    let duration = request.duration as f64;
     if source.eq_ignore_ascii_case("cloudmusic.exe") {
         if let Some(id) = song_id.filter(|id| *id > 0) {
             let path = crate::settings::data_dir()
@@ -1070,7 +1145,7 @@ pub fn fetch_for_source(
             }
         }
     }
-    let result = if source.to_ascii_lowercase().contains("qqmusic") {
+    if source.to_ascii_lowercase().contains("qqmusic") {
         let path = cache_path(track, artist, duration);
         if let Some(lyrics) = read_cache(&path).filter(|l| !romanized(track, l)) {
             return Ok(lyrics);
@@ -1088,19 +1163,5 @@ pub fn fetch_for_source(
         }
     } else {
         fetch(track, artist, duration)
-    };
-    let summary = outcome(&result);
-    let steps = take_trace().join(" → ");
-    let directory = crate::settings::data_dir().join("diagnostics");
-    if std::fs::create_dir_all(&directory).is_ok() {
-        use std::io::Write;
-        if let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(directory.join("lyrics.log"))
-        {
-            let _ = writeln!(file, "{source} | {track} | {artist} → {summary} {steps}");
-        }
     }
-    result
 }

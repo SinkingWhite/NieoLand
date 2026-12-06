@@ -588,7 +588,12 @@ impl Resident {
                 .compact
                 .stock_alerts
                 .get_or_insert_with(services::StockAlerts::read);
-            let palette = Palette::new(theme::choose(&self.config.island.theme, self.backdrop));
+            let palette = theme::resolve::resolve(
+                &self.config.appearance,
+                &self.config.island.theme,
+                self.backdrop,
+            )
+            .palette;
             for (title, subtitle, positive) in alerts.update(&self.config.stocks, &quotes) {
                 let color = palette.stock_change(positive);
                 self.show_activity(Activity {
@@ -811,7 +816,10 @@ impl Resident {
     fn apply_settings(&self) {
         let config = &self.config.island;
         native::pass_through(self.hwnd, config.passthrough);
-        native::capture(self.hwnd, config.exclude_from_capture);
+        native::capture(
+            self.hwnd,
+            config.exclude_from_capture && config.capture_protection,
+        );
         self.clock_timer();
         self.pet_timer();
         self.cancel(CYCLE);
@@ -1731,7 +1739,12 @@ impl Resident {
 
     fn paint_contents(&self, dc: HDC, region: HRGN) {
         unsafe {
-            let p = Palette::new(theme::choose(&self.config.island.theme, self.backdrop));
+            let p = theme::resolve::resolve(
+                &self.config.appearance,
+                &self.config.island.theme,
+                self.backdrop,
+            )
+            .palette;
             let s = self.monitor.scale;
             let full = RECT {
                 left: 0,
@@ -2257,7 +2270,7 @@ impl Resident {
                 (false, _) if self.blink => 3.0,
                 _ => 15.0 - press * 4.0,
             };
-            if palette.text == Color32::WHITE {
+            if palette.dark {
                 for (extra, strength) in [(9.0, 0.08), (6.0, 0.13), (3.0, 0.17)] {
                     let rect = Rect::from_center_size(c, vec2(11.0 + extra, h + extra) * dpi);
                     let glow = theme::composite(palette.accent.gamma_multiply(strength), ground);

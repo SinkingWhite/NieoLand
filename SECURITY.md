@@ -9,6 +9,7 @@
 ## 凭据与本机存储
 
 - 数据目录为 `<安装目录>\data`。翻译 Key 在 `config.json` 中以 `translate.api_key_dpapi` 密文保存；邮箱凭据在 `mail/accounts.bin`，套餐 Key 在 `usage-credentials/`，均使用 Windows 当前账户 DPAPI。
+- 可选 Spotify Cookie 存于 `config.json` 的 `media.spotify_cookie_dpapi`，使用当前账户 DPAPI；无法解密时保留密文。Lyrix 日志已关闭，凭据不进入歌词诊断或进程参数。查询会向 Spotify 发送凭据，歌名、艺人、专辑和时长可能发送给公共歌词源；歌词缓存保留正文及时间轴。当前集成未提供 Apple Music 原生认证：Lyrix 26.10.1 内置网页授权 JWT 于 2026-07-19 到期；平台令牌本身不能刷新它。
 - 旧 `translate.api_key` 在成功加载后迁移。应用不会清除旧的手动备份、其他副本或历史 Git 提交；这些副本仍需由持有者处理。
 - 无法解密翻译 Key 时保留原密文和其他配置，在线翻译暂不可用。重新填写并保存 Key 后替换密文。DPAPI 防止脱离账户直接读取文件，不能防止同一账户下运行的恶意程序。
 - 邮件缓存、草稿、通知、翻译历史、剪贴板和单词本不保证静态加密。`.nwbook` 和 `.apkg` 含学习内容与媒体，应作为个人数据保管。
@@ -25,6 +26,8 @@
 
 ## 开发工具与发行
 
+截图兼容模式只识别截图快捷键，不保存键盘输入；仅临时隐藏当前进程的窗口，不操作其他程序。此模式不是录屏排除或隐私保护保证。高级 Windows 显示保护可能与 NVIDIA 即时回放等录制功能冲突，不会更改 NVIDIA 配置或自动重新开启录制。
+
 默认 Release 不读取额度／电池模拟文件，也不开放系统组件探针与活动演示入口。Debug 或 `dev-tools` 构建可用于验收。诊断追踪默认关闭，仅在显式设置对应环境变量时启用。
 
-仓库检查脚本仅识别若干常见密钥格式和不应发布的文件类型，不覆盖所有秘密、个人信息或图像内容。发布前还需审查实际 diff 和分发目录。依赖审计、测试和发布检查方法见 [开发指南](docs/development.md)。
+仓库检查脚本仅识别若干常见密钥格式和不应发布的文件类型，不覆盖所有秘密、个人信息或图像内容。发布前还需审查实际 diff 和分发目录。源码检查入口为 [check-repository.py](scripts/check-repository.py)，发布构建入口为 [build-release.ps1](scripts/build-release.ps1)；本机开发、依赖审计与验收记录统一放在不随仓库分发的 `Developdocs/`。

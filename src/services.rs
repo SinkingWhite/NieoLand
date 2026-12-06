@@ -74,15 +74,7 @@ pub enum ResidentFetch {
     Weather(WeatherSettings),
     Stocks(Vec<String>),
     Lyrics(String, String, f32),
-    LyricsForSource {
-        source: String,
-        title: String,
-        artist: String,
-        duration: f32,
-        #[serde(default)]
-        song_id: Option<u64>,
-        manual: bool,
-    },
+    LyricsForSource(crate::music_lyrics::Request),
     Notifications,
 }
 
@@ -119,23 +111,9 @@ pub fn fetch_in_worker() -> serde_json::Result<()> {
         ResidentFetch::Lyrics(title, artist, duration) => {
             serde_json::to_writer(output, &lyrics(title, artist, duration))
         }
-        ResidentFetch::LyricsForSource {
-            source,
-            title,
-            artist,
-            duration,
-            song_id,
-            manual,
-        } => {
-            let result = crate::music_lyrics::fetch_for_source(
-                &source,
-                &title,
-                &artist,
-                duration as f64,
-                song_id,
-                manual,
-            )
-            .map_err(|error| error.label().to_owned());
+        ResidentFetch::LyricsForSource(request) => {
+            let result = crate::music_lyrics::fetch_for_source(&request)
+                .map_err(|error| error.label().to_owned());
             serde_json::to_writer(output, &result)
         }
         ResidentFetch::Notifications => serde_json::to_writer(output, &notification_ids()),
@@ -538,9 +516,13 @@ pub struct Track {
     pub cover: Option<std::sync::Arc<String>>,
     pub title: String,
     pub artist: String,
+    pub album: String,
+    pub album_artist: String,
+    pub can_seek: bool,
     pub playing: bool,
     pub elapsed: f32,
     pub duration: f32,
+    pub playback_rate: f32,
     sampled: Instant,
 }
 
@@ -555,9 +537,21 @@ impl Track {
             cover: None,
             title,
             artist,
+            album: String::new(),
+            album_artist: String::new(),
+            can_seek: false,
             playing,
-            elapsed,
-            duration,
+            elapsed: if elapsed.is_finite() {
+                elapsed.max(0.0)
+            } else {
+                0.0
+            },
+            duration: if duration.is_finite() {
+                duration.max(0.0)
+            } else {
+                0.0
+            },
+            playback_rate: 1.0,
             sampled: Instant::now(),
         }
     }
@@ -566,7 +560,7 @@ impl Track {
         let position = self.elapsed
             + if self.playing {
                 if self.timeline_known {
-                    self.sampled.elapsed().as_secs_f32()
+                    self.sampled.elapsed().as_secs_f32() * self.playback_rate
                 } else {
                     0.0
                 }
@@ -597,7 +591,34 @@ pub struct Media {
 
 #[cfg(windows)]
 pub(crate) fn active_session(manager: &Option<SessionManager>) -> Option<Session> {
-    manager.as_ref()?.GetCurrentSession().ok()
+    let manager = manager.as_ref()?;
+    let current = manager.GetCurrentSession().ok();
+    manager
+        .GetSessions()
+        .ok()
+        .and_then(|sessions| {
+            sessions.into_iter().max_by_key(|session| {
+                let source = session
+                    .SourceAppUserModelId()
+                    .map(|id| id.to_string_lossy())
+                    .unwrap_or_default();
+                let playing = session
+                    .GetPlaybackInfo()
+                    .ok()
+                    .and_then(|info| info.PlaybackStatus().ok())
+                    == Some(PlaybackStatus::Playing);
+                session_priority(&source, playing, current.as_ref() == Some(session))
+            })
+        })
+        .or(current)
+}
+
+pub(crate) fn session_priority(source: &str, playing: bool, current: bool) -> (bool, bool, bool) {
+    (
+        playing,
+        playing && crate::music_lyrics::player_for_source(source).is_some(),
+        current,
+    )
 }
 
 #[cfg(windows)]
@@ -607,16 +628,32 @@ pub(crate) fn track(session: Session) -> Option<Track> {
     if title.is_empty() {
         return None;
     }
-    let timeline = session.GetTimelineProperties().ok()?;
     let playback = session.GetPlaybackInfo().ok()?;
     let playing = playback.PlaybackStatus().ok()? == PlaybackStatus::Playing;
-    let start = timeline.StartTime().ok()?.Duration;
-    let offset = timeline.Position().ok()?.Duration - start;
-    let end = timeline.EndTime().ok()?.Duration - start;
+    let timeline = session.GetTimelineProperties().ok();
+    let start = timeline
+        .as_ref()
+        .and_then(|t| t.StartTime().ok())
+        .map_or(0, |t| t.Duration);
+    let offset = timeline
+        .as_ref()
+        .and_then(|t| t.Position().ok())
+        .map_or(0, |t| t.Duration.saturating_sub(start));
+    let end = timeline
+        .as_ref()
+        .and_then(|t| t.EndTime().ok())
+        .map_or(0, |t| t.Duration.saturating_sub(start));
+    let rate = playback
+        .PlaybackRate()
+        .ok()
+        .and_then(|rate| rate.Value().ok())
+        .map(|rate| rate as f32)
+        .filter(|rate| rate.is_finite() && *rate >= 0.0)
+        .unwrap_or(1.0);
     let mut elapsed = (offset as f64 / 10_000_000.0).max(0.0);
     let updated = timeline
-        .LastUpdatedTime()
-        .ok()
+        .as_ref()
+        .and_then(|t| t.LastUpdatedTime().ok())
         .map(|time| time.UniversalTime);
     if playing {
         if let Some(updated) = updated {
@@ -624,27 +661,37 @@ pub(crate) fn track(session: Session) -> Option<Track> {
             let ticks = ((now.dwHighDateTime as i64) << 32) | now.dwLowDateTime as i64;
             let lag = (ticks - updated) as f64 / 10_000_000.0;
             if (0.0..86_400.0).contains(&lag) {
-                elapsed += lag;
+                elapsed += lag * rate as f64;
             }
         }
     }
-    Some(Track {
-        song_id: None,
-        timeline_known: offset > 0 || end > 0,
-        cover_url: String::new(),
-        source: session
-            .SourceAppUserModelId()
-            .ok()
-            .map(|id| id.to_string_lossy())
-            .unwrap_or_default(),
-        cover: None,
+    let mut track = Track::new(
         title,
-        artist: properties.Artist().ok()?.to_string_lossy(),
+        properties.Artist().ok()?.to_string_lossy(),
         playing,
-        elapsed: elapsed as f32,
-        duration: (end as f32 / 10_000_000.0).max(0.0),
-        sampled: Instant::now(),
-    })
+        elapsed as f32,
+        (end as f64 / 10_000_000.0) as f32,
+    );
+    track.timeline_known = offset > 0 || end > 0;
+    track.source = session
+        .SourceAppUserModelId()
+        .ok()
+        .map(|id| id.to_string_lossy())
+        .unwrap_or_default();
+    track.album = properties
+        .AlbumTitle()
+        .map(|s| s.to_string_lossy())
+        .unwrap_or_default();
+    track.album_artist = properties
+        .AlbumArtist()
+        .map(|s| s.to_string_lossy())
+        .unwrap_or_default();
+    track.can_seek = playback
+        .Controls()
+        .and_then(|c| c.IsPlaybackPositionEnabled())
+        .unwrap_or(false);
+    track.playback_rate = rate;
+    Some(track)
 }
 
 #[cfg(windows)]
@@ -677,7 +724,23 @@ pub(crate) fn media_command_to(session: Session, action: MediaAction) -> bool {
             MediaAction::Play => session.TryTogglePlayPauseAsync(),
             MediaAction::Next => session.TrySkipNextAsync(),
             MediaAction::Seek(seconds) => {
-                session.TryChangePlaybackPositionAsync((seconds * 10_000_000.0) as i64)
+                if !seconds.is_finite()
+                    || !session
+                        .GetPlaybackInfo()
+                        .ok()?
+                        .Controls()
+                        .ok()?
+                        .IsPlaybackPositionEnabled()
+                        .ok()?
+                {
+                    return None;
+                }
+                let timeline = session.GetTimelineProperties().ok()?;
+                let start = timeline.StartTime().ok()?.Duration;
+                let end = timeline.EndTime().ok()?.Duration.max(start);
+                let position =
+                    start.saturating_add((seconds.max(0.0) as f64 * 10_000_000.0) as i64);
+                session.TryChangePlaybackPositionAsync(position.clamp(start, end))
             }
         }
         .ok()?;
@@ -1303,5 +1366,45 @@ mod usage_concurrency_tests {
         fs::remove_file(path).unwrap();
         fs::remove_file(root.join("usage.lock")).unwrap();
         fs::remove_dir(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod playback_tests {
+    use super::*;
+
+    #[test]
+    fn active_music_beats_stale_sessions_and_paused_playback_keeps_current_session() {
+        assert!(
+            session_priority("Spotify.exe", true, false)
+                > session_priority("cloudmusic.exe", false, true)
+        );
+        assert!(
+            session_priority("QQMusic.exe", true, false)
+                > session_priority("chrome.exe", true, true)
+        );
+        assert!(
+            session_priority("chrome.exe", false, true)
+                > session_priority("cloudmusic.exe", false, false)
+        );
+    }
+
+    #[test]
+    fn position_respects_pause_rate_unknown_timeline_and_duration() {
+        let mut track = Track::new("Track".into(), "Artist".into(), true, 10.0, 100.0);
+        track.sampled = Instant::now() - Duration::from_secs(2);
+        track.playback_rate = 2.0;
+        assert!((track.position() - 14.0).abs() < 0.1);
+        track.playing = false;
+        assert_eq!(track.position(), 10.0);
+        track.playing = true;
+        track.timeline_known = false;
+        assert_eq!(track.position(), 10.0);
+        track.timeline_known = true;
+        track.duration = 12.0;
+        assert_eq!(track.position(), 12.0);
+        let invalid = Track::new("".into(), "".into(), false, f32::NAN, f32::INFINITY);
+        assert_eq!(invalid.position(), 0.0);
+        assert_eq!(invalid.duration, 0.0);
     }
 }

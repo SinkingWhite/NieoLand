@@ -130,12 +130,8 @@ impl SettingsPopup {
         let mut apply = false;
         let mut close = false;
         let screen = ui.ctx().screen_rect();
-        let popup_palette = if p.tint == Palette::new("dark").tint {
-            Palette::new("dark")
-        } else {
-            Palette::new("light")
-        };
-        let dark = popup_palette.text.r() > 128;
+        let popup_palette = p;
+        let dark = p.dark;
         let background = if dark {
             egui::Color32::from_rgba_unmultiplied(20, 24, 28, 176)
         } else {
@@ -163,23 +159,10 @@ impl SettingsPopup {
                 ui.horizontal(|ui| {
                     for (index, title) in ["翻译服务", "实时字幕"].iter().enumerate() {
                         let active = self.tab == index;
-                        let text = if active {
-                            if dark {
-                                egui::Color32::BLACK
-                            } else {
-                                egui::Color32::WHITE
-                            }
-                        } else {
-                            popup_palette.text
-                        };
                         if ui
                             .add(
-                                egui::Button::new(label(*title, 13.0, text))
-                                    .fill(if active {
-                                        popup_palette.text
-                                    } else {
-                                        popup_palette.card
-                                    })
+                                popup_palette
+                                    .select_button(title, 13.0, active)
                                     .corner_radius(12)
                                     .min_size(egui::vec2(96.0, 30.0)),
                             )
@@ -259,15 +242,10 @@ impl SettingsPopup {
                 ui.separator();
                 ui.add_space(4.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let foreground = if dark {
-                        egui::Color32::BLACK
-                    } else {
-                        egui::Color32::WHITE
-                    };
                     apply = ui
                         .add(
-                            egui::Button::new(label("应用更改", 13.0, foreground))
-                                .fill(popup_palette.text)
+                            popup_palette
+                                .action_button("应用更改", 13.0, true)
                                 .corner_radius(12)
                                 .min_size(egui::vec2(100.0, 34.0)),
                         )

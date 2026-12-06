@@ -633,12 +633,7 @@ impl View {
         let extra_rows = usize::from(!find.status.is_empty())
             + usize::from(find.card.language.is_empty())
             + usize::from(find.input.trim() != find.card.word);
-        let p = if p.tint == Palette::new("dark").tint {
-            Palette::new("dark")
-        } else {
-            Palette::new("light")
-        };
-        let fill = if p.text.r() > 128 {
+        let fill = if p.dark {
             Color32::from_rgb(20, 24, 28)
         } else {
             Color32::from_rgb(248, 249, 251)
@@ -918,7 +913,9 @@ fn edit(ui: &mut Ui, input: &mut String, hint: &str, p: Palette) -> egui::Respon
 }
 
 fn pill(ui: &mut Ui, symbol: char, text: &str, primary: bool, p: Palette) -> bool {
-    let color = if primary {
+    let color = if p.custom {
+        p.button_text
+    } else if primary {
         Color32::from_rgb(20, 20, 24)
     } else {
         p.text.gamma_multiply(0.92)
@@ -928,7 +925,9 @@ fn pill(ui: &mut Ui, symbol: char, text: &str, primary: bool, p: Palette) -> boo
         .layout_no_wrap(text.to_owned(), FontId::proportional(12.5), color);
     let (rect, response) =
         ui.allocate_exact_size(vec2(layout.size().x + 46.0, 30.0), Sense::click());
-    let fill = if primary {
+    let fill = if p.custom {
+        p.button_fill(&response)
+    } else if primary {
         p.fill
     } else if response.hovered() {
         p.card.gamma_multiply(1.6)

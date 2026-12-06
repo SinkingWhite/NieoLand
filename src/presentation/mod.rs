@@ -238,13 +238,18 @@ impl Presentation {
         owner: windows::Win32::Foundation::HWND,
         outline: &[Pos2],
         scale: f32,
+        enabled: bool,
     ) {
         let Some(backdrop) = &mut self.backdrop else {
             return;
         };
         // Run immediately after placement, before page layout. A separately
         // throttled backdrop exposed clear desktop while the shell was growing.
-        let pieces = rows(outline, scale);
+        let pieces = if enabled {
+            rows(outline, scale)
+        } else {
+            Vec::new()
+        };
         if pieces != self.pieces {
             self.pieces = pieces;
         }

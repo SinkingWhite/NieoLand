@@ -1,18 +1,20 @@
 use crate::theme::Palette;
 use egui::{RichText, Ui};
 pub(super) fn show(ui: &mut Ui, p: Palette, code: &str, size: f32) {
-    let response = ui.add(
-        egui::Button::new(
-            RichText::new(code)
-                .monospace()
-                .size(size)
-                .strong()
-                .color(p.text),
-        )
-        .fill(p.accent.gamma_multiply(0.22))
-        .stroke(egui::Stroke::new(1.0, p.accent.gamma_multiply(0.65)))
-        .corner_radius(8.0),
-    );
+    let mut button = egui::Button::new(
+        RichText::new(code)
+            .monospace()
+            .size(size)
+            .strong()
+            .color(if p.custom { p.button_text } else { p.text }),
+    )
+    .corner_radius(8.0);
+    if !p.custom {
+        button = button
+            .fill(p.accent.gamma_multiply(0.22))
+            .stroke(egui::Stroke::new(1.0, p.accent.gamma_multiply(0.65)));
+    }
+    let response = ui.add(button);
     let id = response.id.with("code-copied");
     if response.clicked() {
         ui.ctx().copy_text(code.into());

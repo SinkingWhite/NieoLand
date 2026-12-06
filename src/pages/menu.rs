@@ -37,7 +37,20 @@ pub(super) struct Colors {
 }
 
 pub(super) fn colors(p: Palette) -> Colors {
-    if p.tint == Palette::new("dark").tint {
+    if p.custom {
+        Colors {
+            background: if p.dark {
+                rgba(16, 20, 26, 246)
+            } else {
+                rgba(248, 249, 252, 246)
+            },
+            text: p.text,
+            secondary: p.secondary,
+            hover: p.button_hover,
+            selected: p.pill,
+            border: p.rim,
+        }
+    } else if p.dark {
         Colors {
             background: rgba(0, 0, 0, 196),
             text: Color32::WHITE,
@@ -64,8 +77,28 @@ pub(super) fn style(ui: &mut Ui, p: Palette) {
 
 pub(super) fn sync_context(ctx: &egui::Context, p: Palette) {
     ctx.style_mut(|style| {
+        style.visuals = if p.dark {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
+        };
         apply_style(style, p);
-        style.visuals.override_text_color = Some(colors(p).text);
+        style.visuals.override_text_color = Some(p.text);
+        style.visuals.dark_mode = p.dark;
+        style.visuals.extreme_bg_color = p.input;
+        style.visuals.faint_bg_color = p.card;
+        if p.custom {
+            p.apply_widgets(&mut style.visuals);
+            for widget in [
+                &mut style.visuals.widgets.inactive,
+                &mut style.visuals.widgets.hovered,
+                &mut style.visuals.widgets.active,
+                &mut style.visuals.widgets.open,
+                &mut style.visuals.widgets.noninteractive,
+            ] {
+                widget.bg_stroke = Stroke::new(0.7, p.input_border);
+            }
+        }
     });
 }
 
@@ -142,15 +175,13 @@ pub(super) fn controls_style(ui: &mut Ui, p: Palette) {
     ui.spacing_mut().interact_size.y = 30.0;
     let visuals = ui.visuals_mut();
     visuals.override_text_color = Some(p.text);
-    for (widget, fill) in [
-        (&mut visuals.widgets.inactive, p.card),
-        (&mut visuals.widgets.hovered, p.hover),
-        (&mut visuals.widgets.active, p.pill),
+    p.apply_widgets(visuals);
+    for widget in [
+        &mut visuals.widgets.inactive,
+        &mut visuals.widgets.hovered,
+        &mut visuals.widgets.active,
     ] {
-        widget.bg_fill = fill;
-        widget.weak_bg_fill = fill;
         widget.bg_stroke = egui::Stroke::NONE;
-        widget.fg_stroke = egui::Stroke::new(1.0, p.text);
         widget.corner_radius = 12.into();
         widget.expansion = 0.0;
     }

@@ -163,11 +163,10 @@ pub fn coverage_mask(size: [usize; 2], polygons: &[Vec<(f32, f32)>]) -> Vec<u8> 
 /// 再按预乘要求把每个通道压到不超过 alpha，轮廓外的像素全部清空。
 pub fn apply_mask(rgba: &[u8], mask: &[u8], out: &mut Vec<u8>) {
     out.clear();
-    out.extend(
-        rgba.chunks_exact(4)
-            .zip(mask)
-            .flat_map(|(p, &a)| [p[0].min(a), p[1].min(a), p[2].min(a), a]),
-    );
+    out.extend(rgba.chunks_exact(4).zip(mask).flat_map(|(p, &mask)| {
+        let a = p[3].min(mask);
+        [p[0].min(a), p[1].min(a), p[2].min(a), a]
+    }));
 }
 
 /// 显示窗口：鼠标一律穿透、不激活。
@@ -454,5 +453,18 @@ impl Drop for Layered {
             let _ = DeleteDC(self.dc);
             let _ = DestroyWindow(self.display);
         }
+    }
+}
+
+#[cfg(test)]
+mod theme_alpha_tests {
+    #[test]
+    fn coverage_mask_preserves_background_transparency_and_opaque_text() {
+        let rgba = [20, 30, 40, 80, 240, 240, 240, 255, 0, 0, 0, 0];
+        let mut output = Vec::new();
+        super::apply_mask(&rgba, &[255, 255, 255], &mut output);
+        assert_eq!(output, rgba);
+        super::apply_mask(&[100, 70, 30, 255], &[64], &mut output);
+        assert_eq!(output, [64, 64, 30, 64]);
     }
 }

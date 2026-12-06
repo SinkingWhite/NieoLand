@@ -29,12 +29,7 @@ impl Session {
         if !self.open {
             return false;
         }
-        let p = if p.tint == Palette::new("dark").tint {
-            Palette::new("dark")
-        } else {
-            Palette::new("light")
-        };
-        let background = if p.text.r() > 128 {
+        let background = if p.dark {
             Color32::from_rgb(20, 24, 28)
         } else {
             Color32::from_rgb(248, 249, 251)

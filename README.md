@@ -61,9 +61,11 @@ NieoLand 源于 [Wisland v1.3.0](https://github.com/AsamiAkito/wisland/tree/1450
 
 ## 装好就能用
 
-从 [Releases](https://github.com/SinkingWhite/NieoLand/releases) 下载 `NieoLand-0.1.0-Setup.exe`，按向导完成安装，再从桌面或开始菜单打开即可。无需管理员权限，也不用填写启动参数。当前安装包为未签名测试版。
+从 [Releases](https://github.com/SinkingWhite/NieoLand/releases) 下载 `NieoLand-0.2.0-Setup.exe`，按向导完成安装，再从桌面或开始菜单打开即可。无需管理员权限，也不用填写启动参数。当前安装包为未签名测试版。
 
 默认安装到 `%LOCALAPPDATA%\Programs\NieoLand`，也可以在向导里选择其他位置。设置、邮件缓存、词库、模型等统一保存在 **安装目录下的 `data` 文件夹**。
+
+**从 0.1.0 升级**：退出 NieoLand，直接运行 0.2.0 安装器，无需卸载旧版。安装器优先识别旧版注册的安装目录，也可识别开机自启指向的便携版目录，覆盖更新程序并保留 `data`。未注册安装信息且未开启自启的便携版，请手动选择原程序目录。不要先卸载并清除数据；跨 Windows 账户的加密凭据不能直接迁移。更新内容见 [0.2.0 更新记录](docs/release-0.2.0.md)。
 
 卸载时，从 Windows「已安装的应用」进入，选择保留数据方便重装，或完整清除。语音模型在需要时另行下载。迁移旧版本数据时，请先关闭程序，再复制到新目录；加密凭据仍绑定原 Windows 账户。
 

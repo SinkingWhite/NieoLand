@@ -4,6 +4,8 @@
 mod activity;
 #[cfg(windows)]
 mod branding;
+#[cfg(windows)]
+mod capture;
 mod clipboard;
 mod compact_lyrics;
 #[cfg(windows)]
@@ -13,6 +15,7 @@ mod drop_target;
 mod geometry;
 #[cfg(windows)]
 mod hotkeys;
+mod lyric_paint;
 #[cfg(windows)]
 mod media_artwork;
 mod music_lyrics;
@@ -83,6 +86,9 @@ fn main() {
         return;
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "--autostart") {
+        native::wait_for_desktop();
+    }
     if args.first().is_some_and(|arg| arg == "--media") {
         media_feed::run_child();
     } else if args
@@ -229,6 +235,8 @@ pub(crate) fn licenses_text() -> String {
         include_str!("../assets/sensevoice-model.LICENSE"),
         "\nDaozai\n",
         include_str!("../assets/daozai.LICENSE"),
+        "\nLyrix\n",
+        include_str!("../assets/lyrix.LICENSE"),
         "\nAreaCity\n",
         include_str!("../assets/area-city.LICENSE"),
         "\nOfficial provider icons · source and trademark notices\n",
@@ -357,6 +365,12 @@ struct Drag {
 }
 
 #[cfg(windows)]
+enum ThemeLeave {
+    Page(usize),
+    Command(String),
+}
+
+#[cfg(windows)]
 struct Island {
     config: Settings,
     monitor: native::Monitor,
@@ -381,7 +395,7 @@ struct Island {
     pages: pages::Pages,
     nav_widths: [Spring; PAGES.len()],
     backdrop: [u8; native::BACKDROP_BYTES],
-    texture: Option<(&'static str, Vec2, egui::TextureHandle)>,
+    texture: theme::assets::SurfaceCache,
     backdrop_sampled: Instant,
     presentation: presentation::Presentation,
     /// Capture exclusion actually applied, so the alpha probe can run with the
@@ -441,6 +455,8 @@ struct Island {
     _mail_background: Option<services::mail::Background>,
     hotkeys: Option<hotkeys::Watcher>,
     cycle_at: Instant,
+    theme_leave: Option<ThemeLeave>,
+    theme_preview_expanded: Option<bool>,
 }
 
 #[cfg(windows)]
@@ -527,7 +543,7 @@ impl Island {
             last_outline: Vec::new(),
             last_bounds: Rect::NOTHING,
             backdrop: backdrop.unwrap_or([64; native::BACKDROP_BYTES]),
-            texture: None,
+            texture: Default::default(),
             backdrop_sampled: now - Duration::from_secs(1),
             presentation: presentation::Presentation::new(),
             excluded: None,
@@ -575,6 +591,8 @@ impl Island {
             media_feed: None,
             hotkeys,
             cycle_at: now,
+            theme_leave: None,
+            theme_preview_expanded: None,
         };
         app.place(native::cursor());
         app.apply_native();
@@ -585,65 +603,44 @@ impl Island {
         app
     }
 
+    fn resolved_theme(&self) -> theme::resolve::Resolved {
+        if let Some(preview) = self.pages.theme_preview() {
+            return preview;
+        }
+        use native::{BACKDROP_H, BACKDROP_W};
+        let center = (BACKDROP_H / 2 * BACKDROP_W + BACKDROP_W / 2) * 3;
+        let rgb = &self.backdrop[center..center + 3];
+        let behind = egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+        theme::resolve::resolve(&self.config.appearance, &self.config.island.theme, behind)
+    }
+
     fn backdrop_texture(
         &mut self,
         ctx: &egui::Context,
         body_size: Vec2,
     ) -> (egui::TextureId, Palette) {
-        use native::{BACKDROP_H, BACKDROP_W};
-        let center = (BACKDROP_H / 2 * BACKDROP_W + BACKDROP_W / 2) * 3;
-        let rgb = &self.backdrop[center..center + 3];
-        let behind = egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
-        let name = match theme::choose(&self.config.island.theme, behind) {
-            "light" => "light",
-            "rouge" => "rouge",
-            "sky" => "sky",
-            _ => "dark",
-        };
-        let palette = Palette::new(name);
-        let size = if palette.tint2.is_some() {
-            vec2(body_size.x.round().max(1.0), body_size.y.round().max(1.0))
-        } else {
-            Vec2::splat(1.0)
-        };
-        if self
+        let resolved = self.resolved_theme();
+        let previous_error = self.texture.error.clone();
+        let empty = Default::default();
+        let (pending, revision) = self.pages.theme_assets().unwrap_or((&empty, 0));
+        let texture = self
             .texture
-            .as_ref()
-            .is_none_or(|(previous, previous_size, _)| *previous != name || *previous_size != size)
-        {
-            let rect = Rect::from_min_size(Pos2::ZERO, size);
-            let colors = self
-                .backdrop
-                .chunks_exact(3)
-                .enumerate()
-                .map(|(index, _sample)| {
-                    let point = pos2(
-                        (index % BACKDROP_W) as f32 * size.x / (BACKDROP_W - 1) as f32,
-                        (index / BACKDROP_W) as f32 * size.y / (BACKDROP_H - 1) as f32,
-                    );
-                    palette.surface(point, rect, true)
-                })
-                .collect();
-            let image = egui::ColorImage {
-                size: [BACKDROP_W, BACKDROP_H],
-                pixels: colors,
-            };
-            if let Some((previous, previous_size, texture)) = &mut self.texture {
-                texture.set(image, egui::TextureOptions::LINEAR);
-                *previous = name;
-                *previous_size = size;
-            } else {
-                let texture = ctx.load_texture("glass", image, egui::TextureOptions::LINEAR);
-                self.texture = Some((name, size, texture));
+            .texture(ctx, &resolved, body_size, pending, revision);
+        if self.texture.error != previous_error {
+            if let Some(error) = &self.texture.error {
+                self.pages.preferences_status(format!(
+                    "{error}；已回退纯色背景，可在主题设置中重新选择图片"
+                ));
             }
         }
-        (self.texture.as_ref().unwrap().2.id(), palette)
+        (texture, resolved.palette)
     }
 
     fn apply_native(&mut self) {
         native::pass_through(
             self.hwnd,
             self.config.island.passthrough
+                && !self.pages.theme_live()
                 && !(self.expanded && PAGES[self.page].key == "settings"),
         );
         self.sync_capture();
@@ -652,7 +649,13 @@ impl Island {
     /// Screen-capture exclusion covers the owner canvas and both Daozai layers.
     /// It stays off until the one-shot alpha probe has read a frame back.
     fn sync_capture(&mut self) {
-        let exclude = self.config.island.exclude_from_capture && !self.presentation.probing();
+        capture::configure(
+            self.config.island.exclude_from_capture,
+            self.config.island.capture_protection,
+        );
+        let exclude = self.config.island.exclude_from_capture
+            && self.config.island.capture_protection
+            && !self.presentation.probing();
         if self.excluded != Some(exclude) {
             native::capture_layers(self.hwnd, exclude);
             self.excluded = Some(exclude);
@@ -768,6 +771,16 @@ impl Island {
     }
 
     fn command(&mut self, action: &str, ctx: &egui::Context) {
+        if matches!(action, "exit" | "reload") && self.pages.theme_pending(&self.config) {
+            self.pages.stop_theme_preview();
+            self.theme_leave = Some(ThemeLeave::Command(action.into()));
+            self.page = PAGES
+                .iter()
+                .position(|page| page.key == "settings")
+                .unwrap_or(0);
+            self.expanded = true;
+            return;
+        }
         let island = &mut self.config.island;
         match action {
             "exit" => {
@@ -803,6 +816,7 @@ impl Island {
                 self.config = Settings::load();
                 self.expanded = in_settings || self.config.island.expand_mode == "always";
                 self.pages.reset_preferences();
+                self.texture = Default::default();
                 self.apply_preferences(
                     ctx,
                     pages::PreferencesChange {
@@ -819,7 +833,10 @@ impl Island {
                 {
                     island.renderer = value.into();
                 }
-                Some(("theme", value)) => island.theme = value.into(),
+                Some(("theme", value)) => {
+                    island.theme = value.into();
+                    self.config.appearance.selected = None;
+                }
                 Some(("home", "music")) => island.home_music = !island.home_music,
                 Some(("home", "actions")) => island.home_actions = !island.home_actions,
                 Some(("mode", value)) => {
@@ -877,7 +894,8 @@ impl Island {
     }
 
     fn hover(&mut self, ctx: &egui::Context, now: Instant, inside: bool, down: bool) {
-        if self.drag.is_some()
+        if self.pages.theme_live()
+            || self.drag.is_some()
             || self.shelf_hovered
             || self.shelf_job.is_some()
             || !self.shelf_pending.is_empty()
@@ -993,14 +1011,16 @@ impl Island {
         if !self.config.media.lyrics || track.title.is_empty() {
             return;
         }
-        let request = services::ResidentFetch::LyricsForSource {
+        let request = services::ResidentFetch::LyricsForSource(music_lyrics::Request {
             source: track.source.clone(),
             title: track.title.clone(),
             artist: track.artist.clone(),
+            album: track.album.clone(),
+            album_artist: track.album_artist.clone(),
             duration: track.duration,
             song_id: track.song_id,
             manual,
-        };
+        });
         if manual {
             self.lyrics_attempts = 0;
         }
@@ -1042,7 +1062,17 @@ impl Island {
                 self.capsule_track.as_ref().map(|t| &t.source) != track.as_ref().map(|t| &t.source);
             let id_changed = self.capsule_track.as_ref().and_then(|t| t.song_id)
                 != track.as_ref().and_then(|t| t.song_id);
-            let changed = song != self.capsule_song || source_changed || id_changed;
+            let metadata_changed =
+                self.capsule_track
+                    .as_ref()
+                    .zip(track.as_ref())
+                    .is_some_and(|(old, new)| {
+                        old.album != new.album
+                            || old.album_artist != new.album_artist
+                            || old.duration <= 0.0 && new.duration > 0.0
+                    });
+            let changed =
+                song != self.capsule_song || source_changed || id_changed || metadata_changed;
             self.capsule_track = track;
             if changed {
                 self.capsule_song = song;
@@ -1612,22 +1642,47 @@ impl Island {
         let line = self
             .capsule_lyrics
             .as_ref()
-            .filter(|_| {
-                self.capsule_track
-                    .as_ref()
-                    .is_some_and(|track| track.timeline_known)
+            .filter(|lyrics| {
+                !lyrics.synced
+                    || self
+                        .capsule_track
+                        .as_ref()
+                        .is_some_and(|track| track.timeline_known)
             })
-            .and_then(|lyrics| lyrics.at(position))
-            .map(|(_, line)| line.to_owned());
+            .and_then(|lyrics| {
+                let index = if lyrics.synced {
+                    lyrics.index_at(position)
+                } else {
+                    Some(0)
+                }?;
+                Some((&lyrics.lines[index], position))
+            });
         let clip = Rect::from_min_max(
             pos2(text_left, body.top() + 2.0),
             pos2(text_right, body.bottom() - 2.0),
         );
+        let lyric_palette = Palette {
+            text: palette.lyric_text,
+            accent: self
+                .config
+                .media
+                .lyric_highlight_color(palette.lyric_highlight),
+            ..palette
+        };
         self.compact_lyrics
-            .paint(ui, clip, line.as_deref(), playing, alpha, palette);
+            .paint(ui, clip, line, playing, alpha, lyric_palette);
         if playing {
-            // Text transitions and note motion request their own faster cadence.
-            ui.ctx().request_repaint_after(Duration::from_millis(66));
+            ui.ctx().request_repaint_after(Duration::from_millis(
+                if self
+                    .capsule_lyrics
+                    .as_ref()
+                    .is_some_and(|lyrics| lyrics.lines.iter().any(|line| !line.words.is_empty()))
+                {
+                    33
+                } else {
+                    66
+                },
+            ));
         }
     }
 
@@ -1694,6 +1749,24 @@ impl eframe::App for Island {
     }
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if self.pages.theme_window(ctx, &mut self.config) {
+            self.tray.refresh(&self.config.island);
+        }
+        if self.pages.theme_live() {
+            self.theme_preview_expanded.get_or_insert(self.expanded);
+            self.expanded = true;
+            self.out_since = None;
+        } else if let Some(expanded) = self.theme_preview_expanded.take() {
+            self.expanded = expanded;
+            self.out_since = None;
+            self.hover_since = None;
+        }
+        if ctx.input(|input| input.viewport().close_requested())
+            && self.pages.theme_pending(&self.config)
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.command("exit", ctx);
+        }
         if self
             .caption
             .as_mut()
@@ -1809,6 +1882,9 @@ impl eframe::App for Island {
         self.caption_step(ctx, now);
         self.drain_activity();
         self.drain_hotkeys(ctx);
+        if self.pages.theme_live() {
+            self.expanded = true;
+        }
         self.pages.poll_translation(ctx);
         self.pages.poll_mail(ctx);
         self.capsule_size = self.compact_size(ctx);
@@ -1931,8 +2007,15 @@ impl eframe::App for Island {
         }
         let marked = Instant::now();
         let (body, outline) = self.place(cursor);
-        self.presentation
-            .prepare_backdrop(self.hwnd, &outline, ctx.pixels_per_point());
+        self.presentation.prepare_backdrop(
+            self.hwnd,
+            &outline,
+            ctx.pixels_per_point(),
+            self.resolved_theme()
+                .background
+                .as_ref()
+                .is_none_or(|b| b.blur),
+        );
         let placed = Instant::now();
         let local = ((cursor - self.last_bounds.min) / self.monitor.scale).to_pos2();
         self.pages.set_launcher_drop_point(local);
@@ -1965,7 +2048,6 @@ impl eframe::App for Island {
                 for pixel in self.backdrop.chunks_exact_mut(3) {
                     pixel.copy_from_slice(&[red, green, blue]);
                 }
-                self.texture = None;
                 self.backdrop_sampled = now;
             }
             if let Some(job) = &self.weather_job {
@@ -2054,7 +2136,10 @@ impl eframe::App for Island {
                 if response.secondary_clicked() {
                     self.context_menu(ctx);
                 }
-                if response.double_clicked() && self.drag.is_none() && self.compact_code().is_none()
+                if response.double_clicked()
+                    && self.drag.is_none()
+                    && self.compact_code().is_none()
+                    && !self.pages.theme_live()
                 {
                     let next = if self.config.island.expand_mode == "never" {
                         "mode:hover"
@@ -2192,7 +2277,7 @@ impl eframe::App for Island {
                         scale,
                         palette.text,
                         palette.accent,
-                        palette.text == egui::Color32::WHITE,
+                        palette.dark,
                         0.0,
                     );
                 } else if capsule_alpha > 0.01 {
@@ -2258,6 +2343,16 @@ impl eframe::App for Island {
                 }
             });
         let painted = Instant::now();
+        if let Some(next) = self.theme_leave.take() {
+            match self.pages.confirm_theme_leave(ctx, &mut self.config) {
+                None => self.theme_leave = Some(next),
+                Some(false) => {}
+                Some(true) => match next {
+                    ThemeLeave::Page(index) => self.select_page(index, ctx),
+                    ThemeLeave::Command(command) => self.command(&command, ctx),
+                },
+            }
+        }
         for action in self.pages.take_media_actions() {
             if let Some(media) = &self.media_feed {
                 media.control(
@@ -2390,13 +2485,24 @@ impl Island {
             x += width + gap;
         }
         if let Some((index, id)) = selected {
-            self.page = index;
-            self.apply_native();
-            if id != "settings" {
-                self.config.island.default_tab = id.into();
+            if id != "settings"
+                && self.pages.theme_pending(&self.config)
+                && !self.pages.theme_live()
+            {
+                self.theme_leave = Some(ThemeLeave::Page(index));
+            } else {
+                self.select_page(index, ui.ctx());
             }
-            self.config.save();
-            ui.ctx().request_repaint();
         }
+    }
+
+    fn select_page(&mut self, index: usize, ctx: &egui::Context) {
+        self.page = index;
+        self.apply_native();
+        if PAGES[index].key != "settings" {
+            self.config.island.default_tab = PAGES[index].key.into();
+        }
+        self.config.save();
+        ctx.request_repaint();
     }
 }

@@ -246,6 +246,10 @@ impl Surface {
         pieces: &[BlurPiece],
         bounds: RECT,
     ) -> windows058::core::Result<()> {
+        if pieces.is_empty() {
+            self.hide();
+            return Ok(());
+        }
         if let Err(error) = clip_to_pieces(self.hwnd, pieces, &mut self.clip) {
             self.hide();
             return Err(error);

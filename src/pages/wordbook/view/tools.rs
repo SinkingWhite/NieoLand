@@ -70,12 +70,7 @@ impl Tools {
             let (added, skipped) = plan.counts(current);
             let mut confirm = false;
             let mut cancel = false;
-            let p = if p.tint == Palette::new("dark").tint {
-                Palette::new("dark")
-            } else {
-                Palette::new("light")
-            };
-            let color = if p.text.r() > 128 {
+            let color = if p.dark {
                 egui::Color32::from_rgb(20, 24, 28)
             } else {
                 egui::Color32::from_rgb(248, 249, 251)

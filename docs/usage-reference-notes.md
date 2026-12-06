@@ -47,5 +47,5 @@ Daozai 另有本地既有源码参考（0615f197），本轮也读取 main 的 q
 - GLM Coding Plan：中国区 open.bigmodel.cn、国际区 api.z.ai；Authorization 使用套餐 Key 原值。解析 TOKENS_LIMIT／CREDIT_LIMIT 的已用百分比；TIME_LIMIT 工具额度仅作为补充信息。缺少编程额度不显示成可用编程套餐，业务错误按安全的本地说明呈现。
 - MiniMax Coding Plan：中国区 api.minimax.cn、国际区 api.minimax.io；使用 Bearer 套餐 Key。优先 general 共享池，再识别旧 MiniMax-M*。旧 usage_count 表示剩余量而不是已用量；未知／无限状态和零总量不当作有限额度。周倍率超过 100% 时保留实际文字说明，进度条限制为 100%。
 - 两项套餐分别选择地区，固定地区端点，不跟随重定向、不跨区重试。设置可输入掩码密钥并由 Windows DPAPI 加密保存，普通设置文件仅保存开关／地区；保存目录 `usage-credentials/`。可以独立移除各地区密钥，也可使用 GLM_CODING_API_KEY／MINIMAX_API_KEY 环境变量。地区变化清除原地区缓存。
-- 完成覆盖全部已接 8 平台的 UI 场景脚本，使用同一卡片渲染；说明见 [usage-ui-testing.md](usage-ui-testing.md)。模拟不需要真实登录，有效期间不发起新真实额度查询，不写入用户配置或真实统计。
+- 完成覆盖全部已接 8 平台的 UI 场景脚本，使用同一卡片渲染。模拟不需要真实登录，有效期间不发起新真实额度查询，不写入用户配置或真实统计。
 - 本轮发现并修复超长模型名撑宽卡片的问题：为数值留出固定空间，名称截断并提供悬停完整内容。场景测试覆盖实际渲染边界。

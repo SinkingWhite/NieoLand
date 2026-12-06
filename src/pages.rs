@@ -164,14 +164,9 @@ fn icon(
 
 fn button(ui: &mut Ui, text: &str, selected: bool, p: Palette) -> bool {
     ui.add(
-        egui::Button::new(label(
-            text,
-            13.0,
-            if selected { p.selected } else { p.text },
-        ))
-        .fill(if selected { p.pill } else { p.card })
-        .corner_radius(13)
-        .min_size(vec2(0.0, 26.0)),
+        p.select_button(text, 13.0, selected)
+            .corner_radius(13)
+            .min_size(vec2(0.0, 26.0)),
     )
     .clicked()
 }
@@ -353,6 +348,38 @@ impl Pages {
 
     pub fn reset_preferences(&mut self) {
         self.preferences = preferences::Preferences::default();
+    }
+
+    pub fn theme_pending(&self, settings: &Settings) -> bool {
+        self.preferences.theme_pending(settings)
+    }
+
+    pub fn theme_window(&mut self, ctx: &egui::Context, settings: &mut Settings) -> bool {
+        self.preferences.theme_window(ctx, settings)
+    }
+
+    pub fn theme_live(&self) -> bool {
+        self.preferences.theme_live()
+    }
+
+    pub fn stop_theme_preview(&mut self) {
+        self.preferences.stop_theme_preview();
+    }
+
+    pub fn theme_preview(&self) -> Option<crate::theme::resolve::Resolved> {
+        self.preferences.theme_preview()
+    }
+
+    pub fn theme_assets(&self) -> Option<(&std::collections::BTreeMap<String, Vec<u8>>, u64)> {
+        self.preferences.theme_assets()
+    }
+
+    pub fn confirm_theme_leave(
+        &mut self,
+        ctx: &egui::Context,
+        settings: &mut Settings,
+    ) -> Option<bool> {
+        self.preferences.confirm_theme_leave(ctx, settings)
     }
 
     pub fn preferences_status(&mut self, status: String) {
@@ -976,7 +1003,13 @@ impl Pages {
                 let button = egui::Button::new(label(
                     *name,
                     13.,
-                    if active { p.selected } else { p.secondary },
+                    if p.custom {
+                        p.button_text
+                    } else if active {
+                        p.selected
+                    } else {
+                        p.secondary
+                    },
                 ))
                 .fill(if active { p.pill } else { Color32::TRANSPARENT })
                 .corner_radius(14);
@@ -1047,15 +1080,9 @@ impl Pages {
                     } else {
                         "开始聆听".to_owned()
                     };
-                    let foreground = if p.text.r() > 128 {
-                        Color32::BLACK
-                    } else {
-                        Color32::WHITE
-                    };
                     let response = ui
                         .add(
-                            egui::Button::new(label(&title, 13.0, foreground))
-                                .fill(p.text)
+                            p.action_button(&title, 13.0, true)
                                 .corner_radius(16)
                                 .min_size(vec2(120.0, 32.0)),
                         )

@@ -30,6 +30,12 @@ const GROUPS: &[Group] = &[
                 url: Some("https://github.com/Renly1994/xiaotang-daozai"),
                 notice: Some(include_str!("../../../assets/daozai.LICENSE")),
             },
+            Project {
+                name: "Lyrix", license: "Apache-2.0",
+                purpose: "统一匹配多平台歌曲、获取歌词并解析逐字时间。",
+                url: Some("https://github.com/cXp1r/Lyrix"),
+                notice: Some(include_str!("../../../assets/lyrix.LICENSE")),
+            },
         ],
     },
     Group {

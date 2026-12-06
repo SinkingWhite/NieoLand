@@ -70,6 +70,14 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct WireTrack {
     #[serde(default)]
+    album: String,
+    #[serde(default)]
+    album_artist: String,
+    #[serde(default)]
+    can_seek: bool,
+    #[serde(default = "default_playback_rate")]
+    playback_rate: f32,
+    #[serde(default)]
     song_id: Option<u64>,
     #[serde(default)]
     timeline_known: bool,
@@ -84,9 +92,17 @@ struct WireTrack {
     duration: f32,
 }
 
+fn default_playback_rate() -> f32 {
+    1.0
+}
+
 impl From<&Track> for WireTrack {
     fn from(track: &Track) -> Self {
         Self {
+            album: track.album.clone(),
+            album_artist: track.album_artist.clone(),
+            can_seek: track.can_seek,
+            playback_rate: track.playback_rate,
             song_id: track.song_id,
             timeline_known: track.timeline_known,
             source: track.source.clone(),
@@ -111,6 +127,14 @@ impl WireTrack {
             self.duration,
         );
         track.source = self.source;
+        track.album = self.album;
+        track.album_artist = self.album_artist;
+        track.can_seek = self.can_seek;
+        track.playback_rate = if self.playback_rate.is_finite() && self.playback_rate >= 0.0 {
+            self.playback_rate
+        } else {
+            1.0
+        };
         track.song_id = self.song_id;
         track.timeline_known = self.timeline_known;
         track.cover = self.cover_png.map(std::sync::Arc::new);
@@ -125,6 +149,10 @@ fn should_emit(last: Option<&Option<WireTrack>>, current: &Option<WireTrack>) ->
     match (last, current) {
         (Some(last), Some(current)) => {
             last.title != current.title
+                || last.album != current.album
+                || last.album_artist != current.album_artist
+                || last.can_seek != current.can_seek
+                || last.playback_rate != current.playback_rate
                 || last.song_id != current.song_id
                 || last.timeline_known != current.timeline_known
                 || last.source != current.source
@@ -419,36 +447,34 @@ fn child_main() -> i32 {
         if let Some(events) = &mut events {
             events.bind(session.as_ref());
         }
+        let selected_source = session
+            .as_ref()
+            .and_then(|session| {
+                session
+                    .SourceAppUserModelId()
+                    .ok()
+                    .map(|id| id.to_string_lossy())
+            })
+            .unwrap_or_default();
         let mut track = session.clone().and_then(crate::services::track);
         if let Some(local) = native.poll() {
-            let use_local = track.as_ref().map_or(local.playing, |track| {
-                track.source.eq_ignore_ascii_case("cloudmusic.exe")
-                    && crate::music_lyrics::same_song(&track.title, "", &local.title, "")
-            });
+            let use_local = selected_source.eq_ignore_ascii_case("cloudmusic.exe")
+                && track.as_ref().is_none_or(|track| {
+                    track.source.eq_ignore_ascii_case("cloudmusic.exe")
+                        && crate::music_lyrics::same_song(&track.title, "", &local.title, "")
+                });
             if use_local {
-                let position = local.position
-                    + if local.playing {
-                        local
-                            .sampled_at
-                            .map_or(0.0, |at| at.elapsed().as_secs_f64())
-                    } else {
-                        0.0
-                    };
-                let mut current = Track::new(
-                    local.title,
-                    local.artist,
-                    local.playing,
-                    position as f32,
-                    local.duration as f32,
-                );
-                current.source = local.source;
-                current.song_id = local.song_id;
-                current.cover_url = native.artwork_url().to_owned();
-                track = Some(current);
+                track = Some(native_track(local, native.artwork_url(), track.as_ref()));
             }
         }
         if let (Some(session), Some(track)) = (session, track.as_mut()) {
-            track.cover = artwork.poll(session, track);
+            if session
+                .SourceAppUserModelId()
+                .ok()
+                .is_some_and(|id| id.to_string_lossy() == track.source)
+            {
+                track.cover = artwork.poll(session, track);
+            }
         }
         let current = track.as_ref().map(WireTrack::from);
         if should_emit(last.as_ref(), &current) {
@@ -468,6 +494,41 @@ fn child_main() -> i32 {
         }
     }
     code
+}
+
+#[cfg(windows)]
+fn native_track(
+    local: crate::netease_playback::NowPlaying,
+    artwork: &str,
+    smtc: Option<&Track>,
+) -> Track {
+    let position = local.position
+        + if local.playing {
+            local
+                .sampled_at
+                .map_or(0.0, |at| at.elapsed().as_secs_f64())
+        } else {
+            0.0
+        };
+    let mut current = Track::new(
+        local.title,
+        local.artist,
+        local.playing,
+        position as f32,
+        local.duration as f32,
+    );
+    current.source = local.source;
+    current.album = local.album;
+    if let Some(smtc) = smtc.filter(|track| track.source.eq_ignore_ascii_case(&current.source)) {
+        current.can_seek = smtc.can_seek;
+        if current.album.is_empty() {
+            current.album = smtc.album.clone();
+        }
+        current.album_artist = smtc.album_artist.clone();
+    }
+    current.song_id = local.song_id;
+    current.cover_url = artwork.to_owned();
+    current
 }
 
 /// 没有 SMTC 的平台：没有东西可采样，只等 stdin 关闭。
@@ -609,6 +670,28 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(windows)]
+    fn native_logs_only_allow_seeking_through_a_matching_capable_smtc_session() {
+        let local = crate::netease_playback::NowPlaying {
+            title: "Song".into(),
+            artist: "Artist".into(),
+            album: "Native Album".into(),
+            source: "cloudmusic.exe".into(),
+            ..Default::default()
+        };
+        assert!(!native_track(local.clone(), "", None).can_seek);
+        let mut smtc = Track::new("Song".into(), "Artist".into(), true, 0.0, 60.0);
+        smtc.source = "cloudmusic.exe".into();
+        assert!(!native_track(local.clone(), "", Some(&smtc)).can_seek);
+        smtc.can_seek = true;
+        assert!(native_track(local.clone(), "", Some(&smtc)).can_seek);
+        smtc.source = "Spotify.exe".into();
+        let track = native_track(local, "", Some(&smtc));
+        assert!(!track.can_seek);
+        assert_eq!(track.album, "Native Album");
+    }
+
+    #[test]
     fn music_pause_hides_after_ten_seconds_without_resetting_on_updates() {
         let start = std::time::Instant::now();
         let mut visibility = MusicVisibility::default();
@@ -662,6 +745,10 @@ mod tests {
 
     fn wire(title: &str, playing: bool, elapsed: f32) -> WireTrack {
         WireTrack {
+            album: String::new(),
+            album_artist: String::new(),
+            can_seek: false,
+            playback_rate: 1.0,
             song_id: None,
             timeline_known: true,
             source: String::new(),
@@ -676,7 +763,12 @@ mod tests {
 
     #[test]
     fn wire_track_round_trips_through_json() {
-        let track = Track::new("夜に駆ける".into(), "YOASOBI".into(), true, 12.5, 261.0);
+        let mut track = Track::new("夜に駆ける".into(), "YOASOBI".into(), true, 12.5, 261.0);
+        track.album = "THE BOOK".into();
+        track.album_artist = "YOASOBI".into();
+        track.source = "Spotify.exe".into();
+        track.can_seek = true;
+        track.playback_rate = 1.5;
         let line = serde_json::to_string(&WireTrack::from(&track)).unwrap();
         let back = serde_json::from_str::<WireTrack>(&line).unwrap();
         assert_eq!(back.title, "夜に駆ける");
@@ -686,6 +778,10 @@ mod tests {
         assert!((back.elapsed - 12.5).abs() < 1e-4);
         // 过了管道之后进度从"收到那一刻"重新起算。
         let rebuilt = back.into_track();
+        assert_eq!(rebuilt.album, "THE BOOK");
+        assert_eq!(rebuilt.source, "Spotify.exe");
+        assert!(rebuilt.can_seek);
+        assert_eq!(rebuilt.playback_rate, 1.5);
         assert!((rebuilt.position() - 12.5).abs() < 0.5);
     }
 

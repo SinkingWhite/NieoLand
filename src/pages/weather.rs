@@ -597,7 +597,7 @@ fn content(
             2.8,
             p.text,
             p.accent,
-            p.text == Color32::WHITE,
+            p.dark,
             0.0,
         );
         paint_text(

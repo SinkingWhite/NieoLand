@@ -588,7 +588,7 @@ pub fn backup_dialog() -> windows::core::Result<Option<PathBuf>> {
 pub fn restore_dialog() -> windows::core::Result<Option<PathBuf>> {
     file_dialog(true, "恢复单词本备份", "nwbook")
 }
-fn file_dialog(
+pub(super) fn file_dialog(
     is_open: bool,
     title: &str,
     extension: &str,
@@ -629,8 +629,13 @@ fn file_dialog(
             dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR)?;
             if !is_open {
                 let date = GetLocalTime();
+                let prefix = if extension == "nieotheme" {
+                    "NieoLand-theme"
+                } else {
+                    "NieoLand-wordbook"
+                };
                 let name = HSTRING::from(format!(
-                    "NieoLand-wordbook-{:04}{:02}{:02}-{:02}{:02}.{}",
+                    "{prefix}-{:04}{:02}{:02}-{:02}{:02}.{}",
                     date.wYear, date.wMonth, date.wDay, date.wHour, date.wMinute, extension
                 ));
                 dialog.SetFileName(&name)?;

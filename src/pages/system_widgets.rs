@@ -277,7 +277,7 @@ impl Panel {
                     self.enqueue(ui, Action::Dark(!dark));
                 }
             }
-            Control::Screenshot => native::open("ms-screenclip:"),
+            Control::Screenshot => crate::capture::snip(),
             _ => {}
         }
     }

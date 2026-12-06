@@ -169,8 +169,7 @@ fn node_menu(ui: &mut Ui, nodes: &clash::Nodes, p: Palette) -> Option<Action> {
     });
     let width = (text_width + 38.).clamp(52., ui.available_width().clamp(52., 190.));
     let (rect, response) = ui.allocate_exact_size(vec2(width, 28.), Sense::click());
-    ui.painter()
-        .rect_filled(rect, 14, if response.hovered() { p.hover } else { p.card });
+    ui.painter().rect_filled(rect, 14, p.button_fill(&response));
     glyph(
         ui,
         rect.left_center() + vec2(14., 0.),
@@ -185,7 +184,7 @@ fn node_menu(ui: &mut Ui, nodes: &clash::Nodes, p: Palette) -> Option<Action> {
             Align2::LEFT_CENTER,
             title,
             egui::FontId::proportional(11.5),
-            p.text,
+            p.button_text,
         );
 
     let popup = ui.id().with("clash nodes");
